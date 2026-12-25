@@ -4,7 +4,7 @@
  * Shows per-pane status cards, token usage, cost, time, signals, errors.
  */
 import { useState, useEffect, useCallback } from "react";
-import type { GridLayout, PaneConfig, PaneMetrics } from "../types";
+import type { GridLayout, PaneConfig, PaneMetrics, PaneStatus } from "../types";
 import { STATUS_COLORS } from "../types";
 
 interface DashboardViewProps {
@@ -43,14 +43,29 @@ function formatTokens(tokens: number): string {
   return `${(tokens / 1_000_000).toFixed(2)}M`;
 }
 
-export function DashboardView({ grid, focusedPaneId, onPaneFocus }: DashboardViewProps) {
+export function DashboardView({
+  grid: windowGrid,
+  focusedPaneId,
+  onPaneFocus,
+}: DashboardViewProps) {
   const [liveStats, setLiveStats] = useState<LiveStats>({});
   const [now, setNow] = useState(Date.now());
+  const [statuses, setStatuses] = useState<Record<string, PaneStatus>>({});
+
+  // The window's grid keeps the status each pane started with; the main process has the current one
+  const grid = {
+    ...windowGrid,
+    panes: windowGrid.panes.map((p) => ({ ...p, status: statuses[p.id] ?? p.status })),
+  };
 
   // Poll live terminal stats every 2s
   useEffect(() => {
     async function poll() {
       try {
+        const mainGrid = await window.api?.grid?.get?.();
+        if (mainGrid?.panes) {
+          setStatuses(Object.fromEntries(mainGrid.panes.map((p) => [p.id, p.status])));
+        }
         const stats = await window.api?.terminal?.getAllStats?.();
         if (stats && typeof stats === "object") {
           // Terminal stats carry bytes and times; tokens and cost come from the cost tracker
@@ -71,7 +86,17 @@ export function DashboardView({ grid, focusedPaneId, onPaneFocus }: DashboardVie
               lastActivityAt: stat.lastDataAt,
             };
           }
-          setLiveStats(live);
+          // A pane whose terminal has exited has no stats any more, but its tokens and cost still count.
+          // Its times are cleared, so the card does not keep counting active time
+          const current = await window.api?.grid?.get?.();
+          setLiveStats((prev) => {
+            const ended: LiveStats = {};
+            for (const pane of current?.panes ?? []) {
+              const last = prev[pane.id] ?? pane.metrics;
+              if (last) ended[pane.id] = { ...last, startedAt: 0, lastActivityAt: 0 };
+            }
+            return { ...ended, ...live };
+          });
         }
       } catch {
         /* IPC unavailable */

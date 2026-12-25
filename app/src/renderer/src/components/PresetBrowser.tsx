@@ -118,7 +118,7 @@ export function PresetBrowser({ onLoad }: PresetBrowserProps) {
               gridSize: `${rows}x${cols}`,
               roles: paneNames.map((p) => p.name),
               panes: paneNames,
-              isBuiltIn: true,
+              isBuiltIn: raw.isBuiltIn !== false,
               hasMissions: !!raw.missions,
             });
           } else {
@@ -204,6 +204,8 @@ export function PresetBrowser({ onLoad }: PresetBrowserProps) {
   const handleDelete = useCallback(
     async (name: string) => {
       try {
+        // The file is removed for good
+        if (!window.confirm(`Delete preset "${name}"?`)) return;
         await window.api?.preset?.delete(name);
         await loadAllPresets();
       } catch {
@@ -280,7 +282,11 @@ export function PresetBrowser({ onLoad }: PresetBrowserProps) {
                       }}
                       onMouseEnter={() => setHoveredPreset(preset.name)}
                       onMouseLeave={() => setHoveredPreset(null)}
-                      onClick={() => handleLoad(preset.name)}
+                      onClick={(e) => {
+                        // The second click of a double click would load the preset, and start its agents, twice
+                        if (e.detail > 1) return;
+                        handleLoad(preset.name);
+                      }}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setContextMenu({ x: e.clientX, y: e.clientY, name: preset.name });

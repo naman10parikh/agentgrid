@@ -255,6 +255,11 @@ function runAgentgrid(args: string[]): string {
   }
 }
 
+// The script pastes a session name into Python source and into a file path, so these characters must not reach it.
+const BAD_SESSION_NAME = /["'\\/{}]|\p{Cc}/u;
+const BAD_SESSION_NAME_ERROR =
+  "ERROR: a session name cannot hold quotes, slashes, backslashes, braces or control characters.";
+
 function handleToolCall(
   name: string,
   args: Record<string, unknown>,
@@ -321,9 +326,15 @@ function handleToolCall(
     case "pane_rename": {
       const pane = args["pane"] as string;
       const newName = args["name"] as string;
+      if (!pane) {
+        result = "ERROR: pane is empty";
+        break;
+      }
+      // tmux reads a bare "5" as window 5 when there is no pane 5. ":.5" can only mean pane 5 of this window.
+      const target = /^%\d+$|:\d*\.\d+$/.test(pane) ? pane : `:.${pane}`;
       // Use tmux directly for non-current pane naming
       try {
-        execFileSync("tmux", ["set-option", "-p", "-t", pane, "@pane_label", newName], {
+        execFileSync("tmux", ["set-option", "-p", "-t", target, "@pane_label", newName], {
           encoding: "utf-8",
         });
         result = `Renamed pane ${pane} to "${newName}"`;
@@ -360,13 +371,17 @@ function handleToolCall(
       const sessionName =
         (args["name"] as string | undefined) ||
         `session-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-      result = runAgentgrid(["save", sessionName]);
+      result = BAD_SESSION_NAME.test(sessionName)
+        ? BAD_SESSION_NAME_ERROR
+        : runAgentgrid(["save", sessionName]);
       break;
     }
 
     case "session_restore": {
       const restoreName = args["name"] as string;
-      result = runAgentgrid(["restore", restoreName]);
+      result = BAD_SESSION_NAME.test(restoreName)
+        ? BAD_SESSION_NAME_ERROR
+        : runAgentgrid(["restore", restoreName]);
       break;
     }
 

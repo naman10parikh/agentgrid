@@ -79,20 +79,27 @@ export function ToastContainer() {
       }}
     >
       {toasts.map((toast) => (
-        <ToastItem key={toast.id} toast={toast} onDismiss={() => removeToast(toast.id)} />
+        <ToastItem key={toast.id} toast={toast} onDismiss={removeToast} />
       ))}
     </div>
   );
 }
 
-function ToastItem({ toast, onDismiss }: { toast: ToastMessage; onDismiss: () => void }) {
+// onDismiss must stay the same function between renders: a new one would restart the timer
+function ToastItem({
+  toast,
+  onDismiss,
+}: {
+  toast: ToastMessage;
+  onDismiss: (id: number) => void;
+}) {
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const colors = TOAST_COLORS[toast.type];
 
   useEffect(() => {
-    timerRef.current = setTimeout(onDismiss, toast.duration);
+    timerRef.current = setTimeout(() => onDismiss(toast.id), toast.duration);
     return () => clearTimeout(timerRef.current);
-  }, [toast.duration, onDismiss]);
+  }, [toast.id, toast.duration, onDismiss]);
 
   return (
     <div
@@ -110,7 +117,7 @@ function ToastItem({ toast, onDismiss }: { toast: ToastMessage; onDismiss: () =>
         animation: "toast-in 200ms ease-out",
         maxWidth: 320,
       }}
-      onClick={onDismiss}
+      onClick={() => onDismiss(toast.id)}
     >
       {toast.message}
       <style>{`

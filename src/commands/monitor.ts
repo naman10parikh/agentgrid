@@ -10,9 +10,19 @@ import { SESSION_NAME } from "../lib/constants.js";
 
 /** Live monitoring of all panes with auto-refresh */
 export function cmdMonitor(opts?: { interval?: number }): void {
+  const seconds = opts?.interval ?? 5;
+  // Outside this range setInterval falls back to 1 ms, which would run tmux without a pause.
+  if (!(seconds >= 1 && seconds <= 2_147_483)) {
+    console.error(
+      chalk.red("[agentgrid]") +
+        " --interval must be a whole number of seconds, 1 or more (at most 2147483)",
+    );
+    process.exit(1);
+  }
+
   ensureInsideTmux(SESSION_NAME);
 
-  const intervalMs = (opts?.interval ?? 5) * 1000;
+  const intervalMs = seconds * 1000;
 
   console.log(
     `${chalk.bold("⚡ agentgrid monitor")} ${chalk.dim(`(every ${intervalMs / 1000}s — Ctrl+C to exit)`)}`,

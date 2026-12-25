@@ -6,6 +6,7 @@
  */
 
 import { EventEmitter } from "events";
+import { existsSync } from "fs";
 import { platform } from "os";
 import {
   tmuxExec,
@@ -87,6 +88,9 @@ export class TerminalManager extends EventEmitter {
   private terminals = new Map<string, TerminalInstance>();
   // Last size the renderer sent per pane. It can arrive before the pane's terminal exists
   private paneSizes = new Map<string, { cols: number; rows: number }>();
+  // Use by terminals that have ended, so the totals do not drop when a pane exits or restarts
+  private endedTokens = 0;
+  private endedCostUsd = 0;
   private defaultShell: string;
   readonly available: boolean;
 
@@ -160,6 +164,9 @@ export class TerminalManager extends EventEmitter {
     }
 
     try {
+      // tmux does not fail on a missing folder: it starts in the home folder, and the agent would work there
+      if (cwd && !existsSync(cwd)) throw new Error(`folder not found: ${cwd}`);
+
       // Step 1: Create tmux daemon session (Colab AI pattern — no race conditions)
       const sessionName = tmuxSessionName(paneId);
       try {
@@ -201,6 +208,22 @@ export class TerminalManager extends EventEmitter {
           throw tmuxErr;
         }
       }
+
+      // Prefix + d would detach the app's own client: the pane would read as done with its agent still running
+      tmuxExec("unbind-key", "d");
+
+      // The shell gets its environment from the tmux session, not from the client attached below: set it there,
+      // then start the shell again. new-session -e would leave the values in the tmux server's command line
+      const paneEnv = Object.entries(extraEnv ?? {});
+      for (const [key, value] of paneEnv) {
+        try {
+          tmuxExec("set-environment", "-t", sessionName, "--", key, String(value));
+        } catch {
+          // The original message holds the whole command, so the value too
+          throw new Error(`could not set the pane variable ${key}`);
+        }
+      }
+      if (paneEnv.length > 0) tmuxExec("respawn-pane", "-k", "-t", `${sessionName}:`);
 
       // Step 2: Attach PTY client to tmux session (no raw shell — tmux manages it)
       const tmuxBin = getTmuxBin();
@@ -359,6 +382,7 @@ export class TerminalManager extends EventEmitter {
         const current = this.terminals.get(paneId);
         if (current && current !== instance) return;
         this.terminals.delete(paneId);
+        this.keepCost(instance);
         flushBuffer(); // Send the last output before the listeners go away
         this.emit("exit", { paneId, exitCode });
       });
@@ -400,6 +424,7 @@ export class TerminalManager extends EventEmitter {
         instance.flushTimer = null;
       }
       this.terminals.delete(paneId);
+      this.keepCost(instance);
       instance.pty.kill();
       // Report the exit now: the PTY's own exit event arrives later, maybe after a respawn.
       // Code 1 is what a tmux client returns when its terminal is closed.
@@ -544,8 +569,8 @@ export class TerminalManager extends EventEmitter {
   }
 
   getTotalCost(): { tokens: number; costUsd: number } {
-    let totalTokens = 0;
-    let totalCost = 0;
+    let totalTokens = this.endedTokens;
+    let totalCost = this.endedCostUsd;
     for (const instance of this.terminals.values()) {
       totalTokens += instance.estimatedTokens;
       const price = getModelPrice(instance.model);
@@ -554,9 +579,14 @@ export class TerminalManager extends EventEmitter {
     return { tokens: totalTokens, costUsd: totalCost };
   }
 
+  private keepCost(instance: TerminalInstance): void {
+    this.endedTokens += instance.estimatedTokens;
+    this.endedCostUsd += (instance.estimatedTokens / 1000) * getModelPrice(instance.model);
+  }
+
   /** Get cost comparison: what would this session cost on different models */
   getCostComparison(): Record<string, number> {
-    let totalTokens = 0;
+    let totalTokens = this.endedTokens;
     for (const instance of this.terminals.values()) {
       totalTokens += instance.estimatedTokens;
     }

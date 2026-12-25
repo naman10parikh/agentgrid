@@ -53,6 +53,12 @@ export function CouncilPanel({ isOpen, onClose, grid }: CouncilPanelProps) {
         }
         return [...prev, s];
       });
+      // The main process saves a decided council to the history before it sends this event
+      if (s.status === "decided") {
+        window.api?.council?.history?.().then((h: unknown) => {
+          if (Array.isArray(h)) setHistory(h as CouncilSession[]);
+        });
+      }
     });
     return () => {
       unsub?.();
@@ -129,6 +135,8 @@ export function CouncilPanel({ isOpen, onClose, grid }: CouncilPanelProps) {
   if (!isOpen) return null;
 
   const majority = activeSession ? getMajority(activeSession.votes) : null;
+  // A split council has no majority for an advocate to argue against
+  const canChallenge = activeSession?.status === "decided" && majority !== null;
 
   return (
     <>
@@ -609,7 +617,7 @@ export function CouncilPanel({ isOpen, onClose, grid }: CouncilPanelProps) {
 
                   {/* Actions */}
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    {activeSession.status === "decided" && !activeSession.devilsAdvocateId && (
+                    {canChallenge && !activeSession.devilsAdvocateId && (
                       <button
                         onClick={triggerDevilsAdvocate}
                         style={{
@@ -705,7 +713,8 @@ export function CouncilPanel({ isOpen, onClose, grid }: CouncilPanelProps) {
                 <button
                   key={s.id}
                   onClick={() => {
-                    setActiveSession(s);
+                    // The history copy dates from the decision; the live session knows its advocate
+                    setActiveSession(sessions.find((live) => live.id === s.id) ?? s);
                     setTab("active");
                   }}
                   style={{

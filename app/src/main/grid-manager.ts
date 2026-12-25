@@ -308,7 +308,7 @@ export class GridManager {
       label: p.name,
       status: "idle" as PaneStatus,
       agent: (p.agent === "claude" ? "claude" : p.agent) as CliTool,
-      cwd: cwd ?? process.cwd(),
+      cwd: cwd ?? homedir(), // as for a new grid: process.cwd() is / in an app opened from Finder
       row: Math.floor(i / cols),
       col: i % cols,
       rowSpan: 1,
@@ -340,6 +340,11 @@ export class GridManager {
   loadPreset(name: string): GridLayout | null {
     const result = this.loadPresetFull(name);
     return result?.grid ?? null;
+  }
+
+  /** True for a preset in the user's own folder: the only kind deletePreset can remove */
+  isUserPreset(name: string): boolean {
+    return existsSync(join(PRESETS_DIR, `${name}.json`));
   }
 
   /** Read raw preset data without activating it */
@@ -376,7 +381,8 @@ export class GridManager {
   // ─── Session persistence ───
 
   saveSession(): void {
-    if (!this.grid) return;
+    // A grid with every pane closed cannot be restored: keep the last session that can
+    if (!this.grid || this.grid.panes.length === 0) return;
     writeFileSync(
       SESSION_FILE,
       JSON.stringify(

@@ -15,6 +15,9 @@ import { DashboardView } from "./components/DashboardView";
 import type { Topology } from "./components/AgentGraph";
 import { CouncilPanel } from "./components/CouncilPanel";
 import { Onboarding } from "./components/Onboarding";
+import { ToastContainer } from "./components/Toast";
+import { BudgetAlert } from "./components/BudgetAlert";
+import { ToastContainer } from "./components/Toast";
 import type {
   GridLayout,
   CliTool,
@@ -50,6 +53,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [councilOpen, setCouncilOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
+  const [equalize, setEqualize] = useState(false);
   const [viewMode, setViewMode] = useState<"grid" | "dashboard" | "graph">("grid");
   const [graphTopology, setGraphTopology] = useState<Topology>("force");
 
@@ -73,6 +77,26 @@ export function App() {
     const mapped = swarmToGraph[grid.topologyConfig.topology];
     if (mapped) setGraphTopology(mapped);
   }, [grid?.topologyConfig?.topology]);
+
+  // The main process owns each pane's status and sends no event when it changes, so read it every 2s
+  const hasGrid = grid !== null;
+  useEffect(() => {
+    if (!hasGrid) return;
+    const id = setInterval(async () => {
+      const live = await window.api?.grid?.get?.().catch(() => null);
+      if (!live) return;
+      const statuses = new Map(live.panes.map((p) => [p.id, p.status] as const));
+      setGrid((prev) => {
+        if (!prev) return prev;
+        const panes = prev.panes.map((p) => {
+          const status = statuses.get(p.id) ?? p.status;
+          return status === p.status ? p : { ...p, status };
+        });
+        return panes.some((p, i) => p !== prev.panes[i]) ? { ...prev, panes } : prev;
+      });
+    }, 2000);
+    return () => clearInterval(id);
+  }, [hasGrid]);
 
   // Don't auto-restore — always show WelcomeScreen first (intentional UX default)
   // User can restore via Command Palette → "Restore Last Session"
@@ -221,6 +245,15 @@ export function App() {
     }
   }, []);
 
+  // The zoom follows the focus: a focused pane left hidden behind the zoomed one would take Cmd+W unseen
+  const focusPane = useCallback(
+    (paneId: string) => {
+      setFocusedPaneId(paneId);
+      setZoomedPaneId((prev) => (grid?.panes.some((p) => p.id === prev) ? paneId : null));
+    },
+    [grid],
+  );
+
   const handleBroadcast = useCallback(
     (message: string) => {
       if (!grid) return;
@@ -246,9 +279,15 @@ export function App() {
       /* fallback */
     }
 
+    // The same defaults a new grid uses
+    const appSettings = await loadSettings();
+    const agent = (appSettings.defaultAgent || "claude") as CliTool;
+    const model = agent === "claude" ? appSettings.defaultModel || undefined : undefined;
+    const effort = appSettings.defaultEffort || "max";
+
     let newPane;
     try {
-      newPane = await window.api?.pane?.add("claude", cwd);
+      newPane = await window.api?.pane?.add(agent, cwd, model, effort);
     } catch {
       /* fallback below */
     }
@@ -260,7 +299,9 @@ export function App() {
         id: (crypto.randomUUID?.() ?? Math.random().toString(36)).slice(0, 8),
         label: `Agent ${grid.panes.length + 1}`,
         status: "idle" as const,
-        agent: "claude" as const,
+        agent,
+        model,
+        effort: effort as EffortLevel,
         cwd,
         row,
         col,
@@ -274,8 +315,8 @@ export function App() {
       const newRows = Math.max(prev.rows, pane.row + 1);
       return { ...prev, rows: newRows, panes: [...prev.panes, pane] };
     });
-    setFocusedPaneId(newPane.id);
-  }, [grid]);
+    focusPane(newPane.id);
+  }, [grid, focusPane]);
 
   const handlePaneClose = useCallback(
     async (paneId: string) => {
@@ -330,7 +371,7 @@ export function App() {
         e.preventDefault();
         const idx = parseInt(e.key) - 1;
         if (grid && idx < grid.panes.length) {
-          setFocusedPaneId(grid.panes[idx].id);
+          focusPane(grid.panes[idx].id);
         }
       }
       if (mod && !e.shiftKey && e.key === "g") {
@@ -345,7 +386,14 @@ export function App() {
         e.preventDefault();
         setZenMode((v) => !v);
       }
-      if (mod && e.shiftKey && e.key === "c") {
+      if (mod && e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        const input = document.querySelector<HTMLInputElement>("[data-broadcast-input]");
+        input?.focus();
+        input?.select();
+      }
+      // With Shift held the key can arrive as a capital
+      if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         setCouncilOpen((v) => !v);
       }
@@ -371,7 +419,44 @@ export function App() {
     sidebarOpen,
     handleAddPane,
     handlePaneClose,
+    focusPane,
   ]);
+
+  // Application menu commands. A shortcut handled above never reaches the menu: it calls preventDefault
+  useEffect(() => {
+    return window.api?.menu?.onCommand((command, index) => {
+      const panes = grid?.panes ?? [];
+      const at = panes.findIndex((p) => p.id === focusedPaneId);
+      switch (command) {
+        case "new-grid": // The palette lists the grid sizes
+        case "command-palette":
+          setSettingsOpen(false);
+          setPaletteOpen(true);
+          break;
+        case "new-pane":
+          handleAddPane();
+          break;
+        case "equalize":
+          if (grid) setEqualize(true);
+          break;
+        case "broadcast": {
+          const input = document.querySelector<HTMLInputElement>("[data-broadcast-input]");
+          input?.focus();
+          input?.select();
+          break;
+        }
+        case "next-pane":
+          if (panes.length > 0) focusPane(panes[(at + 1) % panes.length].id);
+          break;
+        case "prev-pane":
+          if (panes.length > 0) focusPane(panes[(at <= 0 ? panes.length : at) - 1].id);
+          break;
+        case "focus-pane":
+          if (index !== undefined && panes[index]) focusPane(panes[index].id);
+          break;
+      }
+    });
+  }, [grid, focusedPaneId, handleAddPane, focusPane]);
 
   const handleSwapPanes = useCallback(async (paneIdA: string, paneIdB: string) => {
     await window.api?.pane?.swap(paneIdA, paneIdB);
@@ -446,9 +531,9 @@ export function App() {
         const maxCol = Math.max(...panes.map((p) => p.col + p.colSpan));
         return { ...prev, rows: maxRow, cols: maxCol, panes };
       });
-      setFocusedPaneId(newPane.id);
+      focusPane(newPane.id);
     },
-    [grid],
+    [grid, focusPane],
   );
 
   const handlePaneRename = useCallback(async (paneId: string, label: string) => {
@@ -462,12 +547,35 @@ export function App() {
     });
   }, []);
 
+  const handlePaneAgentChange = useCallback((paneId: string, agent: CliTool) => {
+    setGrid((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        // The model was picked for the old agent; the main process clears it too
+        panes: prev.panes.map((p) =>
+          p.id === paneId && p.agent !== agent ? { ...p, agent, model: undefined } : p,
+        ),
+      };
+    });
+  }, []);
+
   const handlePaneModelChange = useCallback((paneId: string, model: string) => {
     setGrid((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
         panes: prev.panes.map((p) => (p.id === paneId ? { ...p, model } : p)),
+      };
+    });
+  }, []);
+
+  const handlePaneCwdChange = useCallback((paneId: string, cwd: string) => {
+    setGrid((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        panes: prev.panes.map((p) => (p.id === paneId ? { ...p, cwd } : p)),
       };
     });
   }, []);
@@ -525,7 +633,6 @@ export function App() {
       {
         id: "grid-2x3",
         label: "New 2×3 Grid",
-        shortcut: "⌘N",
         action: () => handleCreateGrid(2, 3),
       },
       {
@@ -651,7 +758,7 @@ export function App() {
       <TabBar
         panes={grid.panes}
         focusedPaneId={focusedPaneId}
-        onFocus={setFocusedPaneId}
+        onFocus={focusPane}
         onClose={handlePaneClose}
         onRename={handlePaneRename}
         onReorder={handleTabReorder}
@@ -675,13 +782,20 @@ export function App() {
                   focusedPaneId={focusedPaneId}
                   zoomedPaneId={zoomedPaneId}
                   onPaneFocus={setFocusedPaneId}
-                  onPaneZoom={(id) => setZoomedPaneId((prev) => (prev === id ? null : id))}
+                  onPaneZoom={(id) => {
+                    setFocusedPaneId(id);
+                    setZoomedPaneId((prev) => (prev === id ? null : id));
+                  }}
                   onPaneClose={handlePaneClose}
                   onPaneRename={handlePaneRename}
                   onPaneSwap={handleSwapPanes}
+                  onPaneAgentChange={handlePaneAgentChange}
                   onPaneModelChange={handlePaneModelChange}
                   onPaneEffortChange={handlePaneEffortChange}
+                  onPaneCwdChange={handlePaneCwdChange}
                   onPaneSplit={handleSplitPane}
+                  equalize={equalize}
+                  onEqualizeHandled={() => setEqualize(false)}
                 />
               </ErrorBoundary>
               {/* Minimap overlay — bottom-right corner */}
@@ -708,7 +822,7 @@ export function App() {
                 grid={grid}
                 focusedPaneId={focusedPaneId}
                 onPaneFocus={(id) => {
-                  setFocusedPaneId(id);
+                  focusPane(id);
                   setViewMode("grid");
                 }}
               />
@@ -752,7 +866,7 @@ export function App() {
                     height={500}
                     topology={graphTopology}
                     onNodeClick={(paneId) => {
-                      setFocusedPaneId(paneId);
+                      focusPane(paneId);
                       setViewMode("grid");
                     }}
                     interactive
@@ -783,6 +897,9 @@ export function App() {
       <ErrorBoundary>
         <CouncilPanel isOpen={councilOpen} onClose={() => setCouncilOpen(false)} grid={grid} />
       </ErrorBoundary>
+      <ToastContainer />
+      <BudgetAlert />
+      <ToastContainer />
     </div>
   );
 }

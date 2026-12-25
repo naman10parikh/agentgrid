@@ -27,6 +27,36 @@ function paneIdOrExit(pane: string): string {
   }
 }
 
+/**
+ * The pane id to type into, or exit 1. While a pane is in copy mode (someone is scrolling it), tmux takes typed keys
+ * as scroll commands, so the text would never reach the agent.
+ */
+function typablePaneOrExit(command: "send" | "inject", pane: string): string {
+  const target = paneIdOrExit(pane);
+  const mode = tmuxRun([
+    "display-message",
+    "-p",
+    "-t",
+    target,
+    "#{pane_in_mode}",
+  ]);
+  if (Number(mode) > 0) {
+    console.error(
+      chalk.red("[agentgrid]") +
+        ` Nothing sent: ${pane} is in tmux copy mode (someone is scrolling it). Press q in that pane, then try again.`,
+    );
+    recordRun({
+      command,
+      args: [pane],
+      durationMs: 0,
+      outcome: "error",
+      error: "pane is in copy mode",
+    });
+    process.exit(1);
+  }
+  return target;
+}
+
 /** Send a message to a specific pane */
 export function cmdSend(pane: string, message: string): void {
   const start = Date.now();
@@ -40,7 +70,7 @@ export function cmdSend(pane: string, message: string): void {
     process.exit(1);
   }
 
-  if (sendKeys(paneIdOrExit(pane), message, true) === false) {
+  if (sendKeys(typablePaneOrExit("send", pane), message, true) === false) {
     console.error(
       chalk.red("[agentgrid]") +
         ` tmux refused the message for ${pane}. For long text use: agentgrid inject <pane> --file <path>`,
@@ -105,7 +135,7 @@ export function cmdInject(
     process.exit(1);
   }
 
-  const target = paneIdOrExit(pane);
+  const target = typablePaneOrExit("inject", pane);
   let content: string;
   if (opts.file) {
     try {
@@ -123,9 +153,20 @@ export function cmdInject(
     process.exit(1);
   }
 
+  // With no text, only the Enter would reach the pane, and it could accept whatever the agent is asking.
+  if (!content.trim()) {
+    console.error(
+      chalk.red("[agentgrid]") +
+        ` Nothing to inject: ${opts.file ?? "the message"} is empty`,
+    );
+    process.exit(1);
+  }
+
+  let sent: boolean;
   // For long content, write to a temp file and use clipboard-style injection
   // to avoid tmux send-keys escaping issues
-  if (content.length > 500) {
+  // Text with several lines is pasted too: typed, each line break would act as Enter in a shell or Aider.
+  if (content.length > 500 || content.includes("\n")) {
     // Write temp file and use tmux load-buffer approach
     const buffer = `agentgrid-inject-${process.pid}-${Date.now()}`;
     const tmpFile = `/tmp/${buffer}.txt`;
@@ -134,14 +175,29 @@ export function cmdInject(
     // running at the same time cannot swap the text; -p keeps the lines together as one paste.
     tmuxRun(["load-buffer", "-b", buffer, tmpFile]);
     tmuxRun(["paste-buffer", "-d", "-p", "-b", buffer, "-t", target]);
-    sendKeys(target, "", true); // Press Enter
+    sent = sendKeys(target, "", true); // Press Enter
     try {
       unlinkSync(tmpFile);
     } catch {
       /* cleanup best-effort */
     }
   } else {
-    sendKeys(target, content, true);
+    sent = sendKeys(target, content, true);
+  }
+
+  if (sent === false) {
+    console.error(
+      chalk.red("[agentgrid]") +
+        ` tmux refused the text for ${pane}. Check that the pane is open and the text is plain UTF-8`,
+    );
+    recordRun({
+      command: "inject",
+      args: [pane],
+      durationMs: Date.now() - start,
+      outcome: "error",
+      error: "tmux refused the text",
+    });
+    process.exit(1);
   }
 
   const label = opts.file

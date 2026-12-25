@@ -1,17 +1,14 @@
-import { useState, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Server,
   Zap,
   Anchor,
   Plus,
-  Trash2,
   Globe,
   FolderOpen,
   Square,
   ChevronDown,
   ChevronRight,
-  ToggleLeft,
-  ToggleRight,
   Search,
 } from "lucide-react";
 import type { ScopeLevel, HookEvent } from "../types";
@@ -20,10 +17,8 @@ import type { ScopeLevel, HookEvent } from "../types";
 
 interface MCPEntry {
   name: string;
-  command: string;
-  args: string[];
+  path: string;
   scope: ScopeLevel;
-  enabled: boolean;
 }
 
 interface SkillEntry {
@@ -62,65 +57,35 @@ const SCOPE_COLORS: Record<ScopeLevel, string> = {
   pane: "#eab308",
 };
 
-// ─── Mock Data ───
+// ─── Data ───
 
-const MOCK_MCPS: MCPEntry[] = [
-  {
-    name: "github",
-    command: "npx -y @modelcontextprotocol/server-github",
-    args: [],
-    scope: "global",
-    enabled: true,
-  },
-  {
-    name: "context7",
-    command: "npx -y @upstash/context7-mcp@latest",
-    args: [],
-    scope: "global",
-    enabled: true,
-  },
-  {
-    name: "memory",
-    command: "npx -y server-memory",
-    args: [],
-    scope: "workspace",
-    enabled: false,
-  },
-];
+/** The MCP servers and skills set up in the folders the open panes work in */
+export async function loadTools(
+  api: Pick<Window["api"], "grid" | "tools">,
+): Promise<{ mcps: MCPEntry[]; skills: SkillEntry[] }> {
+  const grid = await api.grid.get();
+  const folders = [...new Set((grid?.panes ?? []).map((p) => p.cwd))];
+  const mcps: MCPEntry[] = [];
+  const skills: SkillEntry[] = [];
+  for (const cwd of folders) {
+    const config = await api.tools.getConfig(cwd);
+    for (const name of config.mcps) {
+      mcps.push({ name, path: `${cwd}/.mcp.json`, scope: "workspace" });
+    }
+    for (const name of config.skills) {
+      skills.push({
+        name,
+        path: `${cwd}/.claude/skills/${name}`,
+        scope: "workspace",
+        triggers: [],
+      });
+    }
+  }
+  return { mcps, skills };
+}
 
-const MOCK_SKILLS: SkillEntry[] = [
-  {
-    name: "architect",
-    path: ".claude/skills/architect/SKILL.md",
-    scope: "workspace",
-    triggers: ["architecture", "design"],
-  },
-  {
-    name: "deep-think",
-    path: ".claude/skills/deep-think/SKILL.md",
-    scope: "workspace",
-    triggers: ["complex", "debate"],
-  },
-];
-
-const MOCK_HOOKS: HookEntry[] = [
-  {
-    event: "SessionStart",
-    command: "./scripts/context-load.sh",
-    scope: "workspace",
-  },
-  {
-    event: "PreCompact",
-    command: "./scripts/memory-flush.sh",
-    scope: "workspace",
-  },
-  {
-    event: "Stop",
-    command: "./scripts/quality-gate.sh",
-    matcher: "compaction",
-    scope: "global",
-  },
-];
+// The main process does not report hooks yet, so the Hooks tab says where they are
+const hooks: HookEntry[] = [];
 
 // ─── Component ───
 
@@ -128,9 +93,9 @@ export function ToolManager() {
   const [activeTab, setActiveTab] = useState<ToolTab>("mcp");
   const [search, setSearch] = useState("");
   const [scopeFilter, setScopeFilter] = useState<ScopeLevel | "all">("all");
-  const [mcps, setMcps] = useState<MCPEntry[]>(MOCK_MCPS);
-  const [skills] = useState<SkillEntry[]>(MOCK_SKILLS);
-  const [hooks] = useState<HookEntry[]>(MOCK_HOOKS);
+  const [mcps, setMcps] = useState<MCPEntry[]>([]);
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "failed">("loading");
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
 
   const toggleExpand = useCallback((key: string) => {
@@ -145,35 +110,37 @@ export function ToolManager() {
     });
   }, []);
 
-  const toggleMcp = useCallback((name: string) => {
-    setMcps((prev) => prev.map((m) => (m.name === name ? { ...m, enabled: !m.enabled } : m)));
-  }, []);
-
-  const removeMcp = useCallback((name: string) => {
-    setMcps((prev) => prev.filter((m) => m.name !== name));
-  }, []);
-
-  const cycleMcpScope = useCallback((name: string) => {
-    const scopes: ScopeLevel[] = ["global", "workspace", "pane"];
-    setMcps((prev) =>
-      prev.map((m) => {
-        if (m.name !== name) return m;
-        const idx = scopes.indexOf(m.scope);
-        return { ...m, scope: scopes[(idx + 1) % scopes.length] };
-      }),
-    );
+  useEffect(() => {
+    loadTools(window.api)
+      .then((tools) => {
+        setMcps(tools.mcps);
+        setSkills(tools.skills);
+        setLoadState("ready");
+      })
+      .catch(() => setLoadState("failed"));
   }, []);
 
   const tabs: Array<{
     id: ToolTab;
     label: string;
     icon: typeof Server;
-    count: number;
+    count?: number;
   }> = [
     { id: "mcp", label: "MCP", icon: Server, count: mcps.length },
     { id: "skills", label: "Skills", icon: Zap, count: skills.length },
-    { id: "hooks", label: "Hooks", icon: Anchor, count: hooks.length },
+    { id: "hooks", label: "Hooks", icon: Anchor },
   ];
+
+  let note = "";
+  if (activeTab === "hooks") {
+    note = "Hooks are not listed here yet. See .claude/settings.json in your folder.";
+  } else if (loadState === "loading") {
+    note = "Loading...";
+  } else if (loadState === "failed") {
+    note = "Could not read the tools.";
+  } else if ((activeTab === "mcp" ? mcps : skills).length === 0) {
+    note = "None found in the folders of the open panes.";
+  }
 
   const filterByScope = <T extends { scope: ScopeLevel }>(items: T[]) =>
     items.filter((i) => scopeFilter === "all" || i.scope === scopeFilter);
@@ -217,7 +184,7 @@ export function ToolManager() {
           >
             <Icon size={12} />
             <span>{label}</span>
-            <span style={styles.toolCount}>{count}</span>
+            {count !== undefined && <span style={styles.toolCount}>{count}</span>}
           </button>
         ))}
       </div>
@@ -256,23 +223,20 @@ export function ToolManager() {
         {activeTab === "mcp" &&
           filterBySearch(filterByScope(mcps)).map((mcp) => (
             <MCPCard
-              key={mcp.name}
+              key={`${mcp.path}:${mcp.name}`}
               mcp={mcp}
-              expanded={expandedItems.has(`mcp:${mcp.name}`)}
-              onToggleExpand={() => toggleExpand(`mcp:${mcp.name}`)}
-              onToggleEnabled={() => toggleMcp(mcp.name)}
-              onCycleScope={() => cycleMcpScope(mcp.name)}
-              onRemove={() => removeMcp(mcp.name)}
+              expanded={expandedItems.has(`mcp:${mcp.path}:${mcp.name}`)}
+              onToggleExpand={() => toggleExpand(`mcp:${mcp.path}:${mcp.name}`)}
             />
           ))}
 
         {activeTab === "skills" &&
           filterBySearch(filterByScope(skills)).map((skill) => (
             <SkillCard
-              key={skill.name}
+              key={skill.path}
               skill={skill}
-              expanded={expandedItems.has(`skill:${skill.name}`)}
-              onToggleExpand={() => toggleExpand(`skill:${skill.name}`)}
+              expanded={expandedItems.has(`skill:${skill.path}`)}
+              onToggleExpand={() => toggleExpand(`skill:${skill.path}`)}
             />
           ))}
 
@@ -285,6 +249,8 @@ export function ToolManager() {
               onToggleExpand={() => toggleExpand(`hook:${hook.event}-${i}`)}
             />
           ))}
+
+        {note && <div style={styles.note}>{note}</div>}
       </div>
 
       {/* Add button */}
@@ -306,16 +272,10 @@ function MCPCard({
   mcp,
   expanded,
   onToggleExpand,
-  onToggleEnabled,
-  onCycleScope,
-  onRemove,
 }: {
   mcp: MCPEntry;
   expanded: boolean;
   onToggleExpand: () => void;
-  onToggleEnabled: () => void;
-  onCycleScope: () => void;
-  onRemove: () => void;
 }) {
   const ScopeIcon = SCOPE_ICONS[mcp.scope];
   const scopeColor = SCOPE_COLORS[mcp.scope];
@@ -329,61 +289,25 @@ function MCPCard({
           <ChevronRight size={12} style={{ color: "var(--grid-fg-dim)" }} />
         )}
         <Server size={13} style={{ color: "var(--grid-fg-muted)" }} />
-        <span
-          style={{
-            ...styles.cardName,
-            opacity: mcp.enabled ? 1 : 0.5,
-          }}
-        >
-          {mcp.name}
-        </span>
+        <span style={styles.cardName}>{mcp.name}</span>
         <div style={{ flex: 1 }} />
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onCycleScope();
-          }}
+        <div
           style={{
             ...styles.scopeBadge,
             color: scopeColor,
             background: `${scopeColor}15`,
           }}
-          title={`Scope: ${SCOPE_LABELS[mcp.scope]} (click to change)`}
         >
           <ScopeIcon size={9} />
           <span>{SCOPE_LABELS[mcp.scope].slice(0, 4)}</span>
-        </button>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleEnabled();
-          }}
-          style={styles.toggleButton}
-          title={mcp.enabled ? "Disable" : "Enable"}
-        >
-          {mcp.enabled ? (
-            <ToggleRight size={16} style={{ color: "var(--grid-accent)" }} />
-          ) : (
-            <ToggleLeft size={16} style={{ color: "var(--grid-fg-dim)" }} />
-          )}
-        </button>
+        </div>
       </div>
       {expanded && (
         <div style={styles.cardBody}>
           <div style={styles.cardDetail}>
-            <span style={styles.detailLabel}>Command</span>
-            <code style={styles.detailValue}>{mcp.command}</code>
+            <span style={styles.detailLabel}>Set in</span>
+            <code style={styles.detailValue}>{mcp.path}</code>
           </div>
-          {mcp.args.length > 0 && (
-            <div style={styles.cardDetail}>
-              <span style={styles.detailLabel}>Args</span>
-              <code style={styles.detailValue}>{mcp.args.join(" ")}</code>
-            </div>
-          )}
-          <button onClick={onRemove} style={styles.removeButton}>
-            <Trash2 size={11} />
-            <span>Remove</span>
-          </button>
         </div>
       )}
     </div>
@@ -633,14 +557,6 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer",
     transition: "opacity var(--duration-fast)",
   },
-  toggleButton: {
-    background: "none",
-    border: "none",
-    cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    padding: 0,
-  },
   matcherBadge: {
     padding: "1px 5px",
     background: "var(--grid-bg-elevated)",
@@ -687,20 +603,12 @@ const styles: Record<string, React.CSSProperties> = {
     color: "var(--grid-fg-muted)",
     fontFamily: "var(--font-mono)",
   },
-  removeButton: {
-    display: "flex",
-    alignItems: "center",
-    gap: 4,
-    padding: "4px 8px",
-    background: "none",
-    border: "1px solid rgba(239, 68, 68, 0.2)",
-    borderRadius: 4,
-    color: "#ef4444",
-    fontSize: 10,
+  note: {
+    padding: "16px 8px",
+    color: "var(--grid-fg-dim)",
+    fontSize: 11,
     fontFamily: "var(--font-body)",
-    cursor: "pointer",
-    alignSelf: "flex-start",
-    transition: "background var(--duration-fast)",
+    textAlign: "center",
   },
   footer: {
     padding: 8,

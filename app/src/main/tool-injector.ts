@@ -76,7 +76,9 @@ export class ToolInjector {
     // (it reads its own settings files, so the app does not repeat them as a flag).
     const model = normalizeModel(overrides?.model);
     if (model) {
-      args.push("--model", model);
+      // Typed into the shell too: quote anything but a plain name, since zsh reads opus[1m] as a file pattern
+      const plain = /^[\w.:@/-]+$/.test(model);
+      args.push("--model", plain ? model : `'${model.replace(/'/g, "'\\''")}'`);
     }
 
     // Effort level. It can come from the project's own settings file and ends up on a line typed

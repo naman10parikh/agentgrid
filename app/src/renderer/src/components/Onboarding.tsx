@@ -3,8 +3,9 @@
  * Screens: Welcome → API Key → Default Model → Quick Tutorial → Done.
  */
 
-import { useState, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { ArrowRight, ArrowLeft, Key, Cpu, Sparkles, Check, LayoutGrid } from "lucide-react";
+import { normalizeModel } from "../../../shared/models";
 
 interface OnboardingProps {
   onComplete: () => void;
@@ -25,8 +26,20 @@ const MODELS = [
 export function Onboarding({ onComplete }: OnboardingProps) {
   const [step, setStep] = useState<Step>("welcome");
   const [apiKey, setApiKey] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
+  // Settings can be opened before onboarding, so a model may be saved already. Only a pick here replaces it
+  const [savedModel, setSavedModel] = useState("");
+  const [pickedModel, setSelectedModel] = useState<string | null>(null);
+  const selectedModel = pickedModel ?? savedModel;
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    window.api?.settings
+      ?.get("defaultModel")
+      .then((model: string) => setSavedModel(normalizeModel(model) ?? ""))
+      .catch(() => {
+        // IPC may not be available in dev
+      });
+  }, []);
 
   const stepIndex = STEPS.indexOf(step);
   const isFirst = stepIndex === 0;
@@ -50,7 +63,9 @@ export function Onboarding({ onComplete }: OnboardingProps) {
       if (apiKey.trim()) {
         await window.api?.settings?.set("apiKeyAnthropic", apiKey.trim());
       }
-      await window.api?.settings?.set("defaultModel", selectedModel);
+      if (pickedModel !== null) {
+        await window.api?.settings?.set("defaultModel", pickedModel);
+      }
       await window.api?.onboarding?.complete();
     } catch {
       // IPC may not be available in dev

@@ -1,9 +1,21 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
+import { rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { createConnection } from "net";
-import { RpcServer } from "../../src/main/rpc-server";
+
+// Its own home folder: an open app holds the real socket. Short, as a socket path has a length limit
+const TEST_HOME = join(tmpdir(), `ag-rpc-${process.pid}`);
+
+vi.mock("os", async () => {
+  const actual = await vi.importActual<typeof import("os")>("os");
+  return { ...actual, homedir: () => TEST_HOME };
+});
+
+const { RpcServer } = await import("../../src/main/rpc-server");
 
 describe("RpcServer", () => {
-  let server: RpcServer;
+  let server: InstanceType<typeof RpcServer>;
 
   beforeEach(() => {
     server = new RpcServer();
@@ -11,6 +23,10 @@ describe("RpcServer", () => {
 
   afterEach(() => {
     server.stop();
+  });
+
+  afterAll(() => {
+    rmSync(TEST_HOME, { recursive: true, force: true });
   });
 
   describe("register", () => {
