@@ -200,7 +200,7 @@ export function cmdHelp(): void {
 
   ${chalk.bold("MONITORING")}
     agentgrid status                    All pane statuses (--json for scripts)
-    agentgrid dashboard                 ${chalk.dim("Live dashboard (auto-refreshing table)")}
+    agentgrid dashboard                 ${chalk.dim("Print the pane table once ('dashboard live' refreshes it)")}
     agentgrid monitor                   ${chalk.dim("Live monitor with pane output")}
     agentgrid logs <pane>               ${chalk.dim("Show recent pane output")}
 

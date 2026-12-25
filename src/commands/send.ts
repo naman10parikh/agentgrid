@@ -8,10 +8,24 @@ import {
   ensureInsideTmux,
   sendKeys,
   capturePaneOutput,
+  resolvePane,
   tmuxRun,
 } from "../lib/tmux.js";
 import { SESSION_NAME } from "../lib/constants.js";
 import { recordRun } from "../lib/run-log.js";
+
+/** The pane id for what the caller typed, or exit 1 with the reason */
+function paneIdOrExit(pane: string): string {
+  try {
+    return resolvePane(pane);
+  } catch (err) {
+    console.error(
+      chalk.red("[agentgrid]") +
+        ` ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exit(1);
+  }
+}
 
 /** Send a message to a specific pane */
 export function cmdSend(pane: string, message: string): void {
@@ -26,7 +40,7 @@ export function cmdSend(pane: string, message: string): void {
     process.exit(1);
   }
 
-  sendKeys(pane, message, true);
+  sendKeys(paneIdOrExit(pane), message, true);
   console.log(
     chalk.magenta("[agentgrid]") +
       ` Sent to ${chalk.bold(pane)}: ${chalk.dim(message.slice(0, 60))}${message.length > 60 ? "..." : ""}`,
@@ -50,7 +64,7 @@ export function cmdRead(pane: string, opts?: { lines?: number }): void {
     process.exit(1);
   }
 
-  const output = capturePaneOutput(pane);
+  const output = capturePaneOutput(paneIdOrExit(pane));
   if (!output.trim()) {
     console.log(chalk.dim(`(pane ${pane} is empty)`));
     return;
@@ -78,6 +92,7 @@ export function cmdInject(
     process.exit(1);
   }
 
+  const target = paneIdOrExit(pane);
   let content: string;
   if (opts.file) {
     try {
@@ -103,15 +118,15 @@ export function cmdInject(
     writeTmpFile(tmpFile, content);
     // Use tmux load-buffer + paste-buffer for safe injection
     tmuxRun(["load-buffer", tmpFile]);
-    tmuxRun(["paste-buffer", "-t", pane]);
-    sendKeys(pane, "", true); // Press Enter
+    tmuxRun(["paste-buffer", "-t", target]);
+    sendKeys(target, "", true); // Press Enter
     try {
       unlinkSync(tmpFile);
     } catch {
       /* cleanup best-effort */
     }
   } else {
-    sendKeys(pane, content, true);
+    sendKeys(target, content, true);
   }
 
   const label = opts.file

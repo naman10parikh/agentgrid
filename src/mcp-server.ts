@@ -52,11 +52,13 @@ const TOOLS = [
         },
         model: {
           type: "string",
-          description: "Model override, e.g. opus",
+          description:
+            "Model, e.g. opus. Claude only; a --model already in agent wins",
         },
         effort: {
           type: "string",
-          description: "Effort level: low, medium, high, max",
+          description:
+            "Effort level: low, medium, high, max (default: max). Claude only; an --effort already in agent wins",
         },
       },
       required: ["size"],
@@ -96,13 +98,14 @@ const TOOLS = [
   {
     name: "pane_send",
     description:
-      "Send a message to a specific pane by ID, index, or label name.",
+      "Send a message to a specific pane by ID, ref, index, or label name.",
     inputSchema: {
       type: "object" as const,
       properties: {
         pane: {
           type: "string",
-          description: "Pane ID (%123), index (0-N), or label name",
+          description:
+            "Pane ID (%123), ref from grid_status, index in the current window, or exact label",
         },
         message: { type: "string", description: "Message to send" },
       },
@@ -111,17 +114,20 @@ const TOOLS = [
   },
   {
     name: "pane_read",
-    description: "Capture recent output from a specific pane.",
+    description:
+      "Read what a specific pane shows on its screen now (not its scrollback).",
     inputSchema: {
       type: "object" as const,
       properties: {
         pane: {
           type: "string",
-          description: "Pane ID (%123), index (0-N), or label name",
+          description:
+            "Pane ID (%123), ref from grid_status, index in the current window, or exact label",
         },
         lines: {
           type: "number",
-          description: "Number of lines to capture (default: 50)",
+          description:
+            "Most lines to return, counted from the bottom of the screen (default: 50)",
           default: 50,
         },
       },
@@ -148,7 +154,7 @@ const TOOLS = [
       properties: {
         direction: {
           type: "string",
-          description: 'Split direction: "right" or "below"',
+          description: 'Split direction: "right" or "down"',
           default: "right",
         },
         agent: {
@@ -206,7 +212,11 @@ const TOOLS = [
     inputSchema: {
       type: "object" as const,
       properties: {
-        pane: { type: "string", description: "Pane ID or index" },
+        pane: {
+          type: "string",
+          description:
+            "Pane ID (%123), ref from grid_status, index in the current window, or exact label",
+        },
         file: { type: "string", description: "File path to inject" },
         message: {
           type: "string",
@@ -224,7 +234,7 @@ const TOOLS = [
   {
     name: "grid_dashboard",
     description:
-      "Get a snapshot of the live dashboard (all panes with status).",
+      "Get a one-time text summary of every pane and its status.",
     inputSchema: { type: "object" as const, properties: {} },
   },
 ];
@@ -255,10 +265,25 @@ function handleToolCall(
     case "grid_create": {
       const size = args["size"] as string;
       const agent = (args["agent"] as string) ?? "claude";
-      const flags: string[] = [];
-      if (args["model"]) flags.push("--model", String(args["model"]));
-      if (args["effort"]) flags.push("--effort", String(args["effort"]));
-      result = runAgentgrid(["grid", size, agent, ...flags]);
+      // The bash grid command takes the agent as one string and ignores extra arguments, so the flags go inside it.
+      // Each pane's shell reads that string, so only safe characters get in.
+      const model = String(args["model"] ?? "");
+      const effort = String(args["effort"] ?? "");
+      if ((model || effort) && agent.split(" ")[0] !== "claude") {
+        result =
+          "ERROR: model and effort work only with claude. Put another agent's own flags in agent.";
+      } else if (
+        !/^(\w[\w.:/@[\]-]*)?$/.test(model) ||
+        !/^[a-z]*$/.test(effort)
+      ) {
+        result = "ERROR: model or effort holds a character that is not allowed.";
+      } else {
+        const modelFlag =
+          model && !agent.includes("--model") ? ` --model '${model}'` : "";
+        const effortFlag =
+          effort && !agent.includes("--effort") ? ` --effort ${effort}` : "";
+        result = runAgentgrid(["grid", size, agent + modelFlag + effortFlag]);
+      }
       break;
     }
 
@@ -308,7 +333,9 @@ function handleToolCall(
     }
 
     case "pane_add": {
-      const dir = (args["direction"] as string) ?? "right";
+      // This tool used to offer "below"; the script's word is "down".
+      const direction = (args["direction"] as string) ?? "right";
+      const dir = direction === "below" ? "down" : direction;
       const agent = (args["agent"] as string) ?? "claude";
       result = runAgentgrid(["add", dir, agent]);
       break;

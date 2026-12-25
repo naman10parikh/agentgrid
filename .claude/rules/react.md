@@ -1,12 +1,14 @@
 ---
-globs: ["*.tsx", "*.jsx"]
+paths:
+  - "**/*.tsx"
+  - "**/*.jsx"
 ---
 
-- Functional components only, no class components
-- React Server Components where possible (Next.js 15 App Router)
-- State: Zustand for global, useState for local, no Redux
-- Styling: TailwindCSS utilities, no inline styles, no CSS modules
-- Dark mode: use `dark:` prefix variants, test both modes
-- shadcn/ui for all base components (Button, Dialog, Input, etc.)
-- Poppins font family via next/font
-- Purple theme: #6b21a8 primary, #581c87 hover, #8B5CF6 accent
+# React
+
+- The only React code here is the Electron app in `app/`, built with electron-vite. It has no server components and no App Router. The version is in `app/package.json`.
+- State: React hooks such as `useState`, as in `app/src/renderer/src/App.tsx`. No Redux. Zustand is not installed.
+- Styling: Tailwind utilities. No inline styles, no CSS modules.
+- Reuse the components in `app/src/renderer/src/components/` before you make a new one.
+- Dark mode uses `dark:` variants. Test light and dark if the product has both.
+- Fonts load through `next/font` in Next.js. Which fonts and colours: see `design.md` in this folder.
