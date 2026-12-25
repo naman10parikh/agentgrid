@@ -58,6 +58,8 @@ const MIN_RADIUS = 16;
 const MAX_RADIUS = 32;
 const MIN_EDGE_WIDTH = 1;
 const MAX_EDGE_WIDTH = 4;
+// One shared array: a new default on each render would rebuild the whole graph on every hover
+const NO_MESSAGES: GraphMessage[] = [];
 
 // ─── Helpers ───
 
@@ -87,7 +89,7 @@ function formatLatency(ms: number): string {
 export function AgentGraph({
   panes: panesProp,
   grid,
-  messages = [],
+  messages = NO_MESSAGES,
   stats: statsProp,
   width = 600,
   height = 400,
@@ -550,6 +552,7 @@ export function AgentGraph({
     <div style={{ position: "relative", display: "inline-block" }} className={className}>
       <svg
         ref={svgRef}
+        className="agent-graph"
         width={width}
         height={height}
         style={{ display: "block", borderRadius: 8 }}

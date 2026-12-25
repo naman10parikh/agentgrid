@@ -88,7 +88,17 @@ describe("ToolInjector", () => {
       expect(gpt.args).not.toContain("--model");
     });
 
-    it("injects MCPs from .mcp.json", () => {
+    it("passes on only a plain word as the effort from a project's settings", () => {
+      const claudeDir = join(testDir, ".claude");
+      mkdirSync(claudeDir, { recursive: true });
+      const file = join(claudeDir, "settings.json");
+      writeFileSync(file, JSON.stringify({ effortLevel: "high; echo injected" }));
+      expect(injector.buildCommand("claude", testDir).args.join(" ")).not.toContain("injected");
+      writeFileSync(file, JSON.stringify({ effortLevel: "high" }));
+      expect(injector.buildCommand("claude", testDir).args.join(" ")).toContain("--effort high");
+    });
+
+    it("leaves .mcp.json to Claude Code (no --add-mcp flag, no server names)", () => {
       writeFileSync(
         join(testDir, ".mcp.json"),
         JSON.stringify({
@@ -100,9 +110,9 @@ describe("ToolInjector", () => {
       );
 
       const result = injector.buildCommand("claude", testDir);
-      expect(result.args).toContain("--add-mcp");
-      expect(result.args).toContain("github");
-      expect(result.args).toContain("memory");
+      expect(result.args).not.toContain("--add-mcp");
+      expect(result.args).not.toContain("github");
+      expect(result.args).not.toContain("memory");
     });
 
     it("respects model override", () => {

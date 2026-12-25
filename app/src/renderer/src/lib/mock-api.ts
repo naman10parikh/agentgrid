@@ -57,7 +57,8 @@ export const mockApi = {
       for (const p of panes) {
         setTimeout(() => simulateTerminalOutput(p.id), 500);
       }
-      return mockGrid;
+      // A copy, as IPC gives: the app keeps this in state, and pane.add changes mockGrid in place
+      return structuredClone(mockGrid);
     },
     get: async () => mockGrid,
     save: async (_name: string) => true,
@@ -137,8 +138,9 @@ export const mockApi = {
   },
   preset: {
     list: async () => mockPresets,
+    history: async (): Promise<string[]> => [],
     save: async () => true,
-    load: async () => mockGrid,
+    load: async () => structuredClone(mockGrid),
     delete: async () => true,
     export: async () => JSON.stringify(mockGrid),
     import: async () => true,
@@ -166,6 +168,10 @@ export const mockApi = {
   },
   restart: {
     pane: async () => true,
+  },
+  onboarding: {
+    getState: async () => ({ complete: true, licenseKey: "" }),
+    complete: async () => ({ success: true }),
   },
   app: {
     getInfo: async () => ({

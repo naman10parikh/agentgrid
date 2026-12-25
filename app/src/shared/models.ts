@@ -48,6 +48,9 @@ export const PRICE_PER_MTOK: Record<string, number> = {
 
 /** Estimated US dollars for a number of tokens on a pane's model, saved under any version's name. */
 export function estimateCostUsd(tokens: number, model: string | undefined): number {
-  const usdPerMTok = PRICE_PER_MTOK[normalizeModel(model) ?? ""] ?? PRICE_PER_MTOK.opus;
+  // An alias may carry a suffix, such as sonnet[1m]: match by family, as the cost tracker does
+  const id = (normalizeModel(model) ?? "").toLowerCase();
+  const alias = Object.keys(PRICE_PER_MTOK).find((name) => id.includes(name)) ?? "opus";
+  const usdPerMTok = PRICE_PER_MTOK[alias];
   return (tokens / 1_000_000) * usdPerMTok;
 }

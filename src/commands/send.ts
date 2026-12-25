@@ -40,7 +40,20 @@ export function cmdSend(pane: string, message: string): void {
     process.exit(1);
   }
 
-  sendKeys(paneIdOrExit(pane), message, true);
+  if (sendKeys(paneIdOrExit(pane), message, true) === false) {
+    console.error(
+      chalk.red("[agentgrid]") +
+        ` tmux refused the message for ${pane}. For long text use: agentgrid inject <pane> --file <path>`,
+    );
+    recordRun({
+      command: "send",
+      args: [pane],
+      durationMs: Date.now() - start,
+      outcome: "error",
+      error: "tmux refused the message",
+    });
+    process.exit(1);
+  }
   console.log(
     chalk.magenta("[agentgrid]") +
       ` Sent to ${chalk.bold(pane)}: ${chalk.dim(message.slice(0, 60))}${message.length > 60 ? "..." : ""}`,
@@ -114,11 +127,13 @@ export function cmdInject(
   // to avoid tmux send-keys escaping issues
   if (content.length > 500) {
     // Write temp file and use tmux load-buffer approach
-    const tmpFile = `/tmp/agentgrid-inject-${Date.now()}.txt`;
+    const buffer = `agentgrid-inject-${process.pid}-${Date.now()}`;
+    const tmpFile = `/tmp/${buffer}.txt`;
     writeTmpFile(tmpFile, content);
-    // Use tmux load-buffer + paste-buffer for safe injection
-    tmuxRun(["load-buffer", tmpFile]);
-    tmuxRun(["paste-buffer", "-t", target]);
+    // Use tmux load-buffer + paste-buffer for safe injection. The buffer has its own name, so an inject
+    // running at the same time cannot swap the text; -p keeps the lines together as one paste.
+    tmuxRun(["load-buffer", "-b", buffer, tmpFile]);
+    tmuxRun(["paste-buffer", "-d", "-p", "-b", buffer, "-t", target]);
     sendKeys(target, "", true); // Press Enter
     try {
       unlinkSync(tmpFile);

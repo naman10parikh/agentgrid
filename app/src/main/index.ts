@@ -14,7 +14,7 @@ import {
   nativeImage,
   type MenuItemConstructorOptions,
 } from "electron";
-import { join } from "path";
+import { basename, join } from "path";
 import { writeFileSync, mkdirSync, readFileSync, existsSync, readdirSync } from "fs";
 import { homedir } from "os";
 import { execSync, execFileSync } from "child_process";
@@ -294,9 +294,13 @@ function registerIpcHandlers(): void {
     gridManager.renamePane(args.paneId, args.label),
   );
 
-  ipcMain.handle(IPC.PANE_STATUS, (_e, args: { paneId: string; status: PaneStatus }) =>
-    gridManager.setPaneStatus(args.paneId, args.status),
-  );
+  ipcMain.handle(IPC.PANE_STATUS, (_e, args: { paneId: string; status: PaneStatus }) => {
+    // The window guesses working and idle from output. The last output of a terminal that has exited
+    // must not replace the done or error its exit set
+    const guessed = args.status === "working" || args.status === "idle";
+    if (guessed && !terminalManager.has(args.paneId)) return false;
+    return gridManager.setPaneStatus(args.paneId, args.status);
+  });
 
   ipcMain.handle(IPC.PANE_SWAP, (_e, args: { paneIdA: string; paneIdB: string }) =>
     gridManager.swapPanes(args.paneIdA, args.paneIdB),
@@ -662,13 +666,15 @@ function registerIpcHandlers(): void {
     return true;
   });
   ipcMain.handle(IPC.PRESET_LOAD, (_e, args: { name: string }) => {
-    // Kill existing terminals before loading preset
-    terminalManager.killAll();
     const result = gridManager.loadPresetFull(args.name);
     if (!result) return null;
+    // Kill existing terminals only once the preset has loaded, so a bad preset costs no running agent
+    terminalManager.killAll();
     const { grid, preset } = result;
     // Spawn terminal PTYs for each pane in the loaded preset
     for (const pane of grid.panes) {
+      // The kill above marks a pane that keeps its old id as exited
+      pane.status = "idle";
       spawnTerminalForPane(pane.id, pane.cwd, pane.agent);
     }
     // Auto-inject missions after spawn delay (Feature #18/#26)
@@ -717,12 +723,10 @@ function registerIpcHandlers(): void {
         grid?: import("../shared/types").GridLayout;
         panes?: Array<{ name: string; agent: string }>;
       };
-      if (!data.name) return false;
-      if (data.grid) {
-        gridManager.create(data.grid.rows, data.grid.cols, "claude", "/tmp");
-        gridManager.savePreset(data.name);
-      } else if (data.panes) {
-        // Import legacy format — save as-is to user presets dir
+      // The name comes from the imported file: a path in it would write outside the presets dir
+      if (!data.name || basename(data.name) !== data.name) return false;
+      if (Array.isArray(data.grid?.panes) || data.panes) {
+        // Save either format as-is to the user presets dir. The live grid stays untouched
         const presetFile = join(homedir(), ".agentgrid", "presets", `${data.name}.json`);
         writeFileSync(presetFile, JSON.stringify(data, null, 2));
       } else {
@@ -1463,8 +1467,14 @@ function clearPaneTimer(paneId: string): void {
 
 // ─── Terminal spawning helper ───
 
+// Removes the listeners of a pane's current terminal, so a restart does not send its output twice
+const paneListenerCleanups = new Map<string, () => void>();
+
 function spawnTerminalForPane(paneId: string, cwd: string, agent: CliTool): void {
   const paneConfig = gridManager.findPane(paneId);
+  paneListenerCleanups.get(paneId)?.();
+  // The exit of the terminal this one replaces may just have marked the pane as failed
+  gridManager.setPaneStatus(paneId, "idle");
   terminalManager.spawn(paneId, cwd, 80, 24, paneConfig?.env);
   terminalManager.setModel(paneId, paneConfig?.model ?? "");
 
@@ -1500,9 +1510,7 @@ function spawnTerminalForPane(paneId: string, cwd: string, agent: CliTool): void
         message: `Agent exited: ${pane?.label ?? paneId} (code ${payload.exitCode})`,
         paneId,
       });
-      terminalManager.removeListener("data", dataHandler);
-      terminalManager.removeListener("exit", exitHandler);
-      terminalManager.removeListener("compaction", compactionHandler);
+      removeListeners();
     }
   };
   terminalManager.on("exit", exitHandler);
@@ -1553,6 +1561,14 @@ function spawnTerminalForPane(paneId: string, cwd: string, agent: CliTool): void
     }
   };
   terminalManager.on("compaction", compactionHandler);
+
+  const removeListeners = () => {
+    terminalManager.removeListener("data", dataHandler);
+    terminalManager.removeListener("exit", exitHandler);
+    terminalManager.removeListener("compaction", compactionHandler);
+    paneListenerCleanups.delete(paneId);
+  };
+  paneListenerCleanups.set(paneId, removeListeners);
 
   // Launch the agent CLI after a brief delay for shell init
   if (agent !== "custom") {

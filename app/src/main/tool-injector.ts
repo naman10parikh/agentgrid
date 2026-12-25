@@ -79,10 +79,11 @@ export class ToolInjector {
       args.push("--model", model);
     }
 
-    // Effort level
+    // Effort level. It can come from the project's own settings file and ends up on a line typed
+    // into the shell, so only a plain word is passed on.
     const effort =
       overrides?.effort ?? workspaceSettings?.effortLevel ?? globalSettings?.effortLevel;
-    if (effort) {
+    if (typeof effort === "string" && /^[a-z]+$/.test(effort)) {
       args.push("--effort", effort);
     }
 
@@ -91,18 +92,7 @@ export class ToolInjector {
       args.push("--system-prompt", overrides.systemPrompt);
     }
 
-    // MCPs from workspace .mcp.json
-    const mcpConfig = readJson<Record<string, unknown>>(join(cwd, ".mcp.json"));
-    if (mcpConfig) {
-      const servers = (mcpConfig as Record<string, unknown>).mcpServers;
-      if (servers && typeof servers === "object") {
-        for (const name of Object.keys(servers as Record<string, unknown>)) {
-          if (overrides?.mcps?.includes(name) !== false) {
-            args.push("--add-mcp", name);
-          }
-        }
-      }
-    }
+    // Claude Code loads the workspace's .mcp.json by itself, and has no flag that adds a server by name.
 
     return { command: "claude", args };
   }

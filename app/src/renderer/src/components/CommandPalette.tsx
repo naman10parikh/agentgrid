@@ -112,7 +112,6 @@ export function CommandPalette({ isOpen, onClose, commands }: CommandPaletteProp
           ref={inputRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
           placeholder="Type a command..."
           role="combobox"
           aria-expanded="true"

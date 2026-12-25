@@ -53,7 +53,25 @@ export function DashboardView({ grid, focusedPaneId, onPaneFocus }: DashboardVie
       try {
         const stats = await window.api?.terminal?.getAllStats?.();
         if (stats && typeof stats === "object") {
-          setLiveStats(stats as LiveStats);
+          // Terminal stats carry bytes and times; tokens and cost come from the cost tracker
+          const live: LiveStats = {};
+          for (const [paneId, stat] of Object.entries(
+            stats as Record<
+              string,
+              { byteCount: number; lastDataAt: number; uptime: number } | null
+            >,
+          )) {
+            const cost = await window.api?.cost?.getPane?.(paneId);
+            if (!stat || !cost) continue;
+            live[paneId] = {
+              bytesReceived: stat.byteCount,
+              estimatedTokens: cost.tokens,
+              estimatedCostUsd: cost.costUsd,
+              startedAt: Date.now() - stat.uptime,
+              lastActivityAt: stat.lastDataAt,
+            };
+          }
+          setLiveStats(live);
         }
       } catch {
         /* IPC unavailable */

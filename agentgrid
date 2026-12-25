@@ -1159,7 +1159,8 @@ cmd_broadcast() {
     local w=$(tmux display-message -p '#{window_id}') t="$*" c=0
     local panes=$(tmux list-panes -t "$w" -F '#{pane_id}' 2>/dev/null)
     [ -z "$panes" ] && { err "No panes found in current window"; return 1; }
-    for p in $panes; do tmux send-keys -t "$p" "$t" Enter 2>/dev/null; c=$((c+1)); done
+    # "--": text that starts with a dash is not a flag. Count only the panes that took it.
+    for p in $panes; do if tmux send-keys -t "$p" -- "$t" Enter 2>/dev/null; then c=$((c+1)); fi; done
     log "Broadcast to ${BOLD}${c}${NC} panes"
     ag_record_run broadcast ok "${c} panes" "$(date +%s)"
 }

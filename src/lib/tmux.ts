@@ -93,8 +93,10 @@ export function listPanes(windowId?: string): PaneInfo[] {
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const [paneId, idx, label, command, directory, status, pid] =
-        line.split("|");
+      // A label may hold "|", so the four fields after it are read from the end.
+      const [paneId, idx, ...rest] = line.split("|");
+      const [command, directory, status, pid] = rest.splice(-4);
+      const label = rest.join("|");
       return {
         paneId: paneId ?? "",
         paneIndex: parseInt(idx ?? "0", 10),
@@ -117,8 +119,9 @@ export function listAllPanes(): PaneInfo[] {
     .split("\n")
     .filter(Boolean)
     .map((line) => {
-      const [paneId, idx, label, command, directory, status, pid] =
-        line.split("|");
+      const [paneId, idx, ...rest] = line.split("|");
+      const [command, directory, status, pid] = rest.splice(-4);
+      const label = rest.join("|");
       return {
         paneId: paneId ?? "",
         paneIndex: parseInt(idx ?? "0", 10),
@@ -137,10 +140,23 @@ export function getPaneCount(windowId?: string): number {
   return raw ? raw.split("\n").filter(Boolean).length : 0;
 }
 
-export function sendKeys(target: string, keys: string, enter = false): void {
-  const args = ["send-keys", "-t", target, keys];
-  if (enter) args.push("Enter");
-  tmuxRun(args);
+/** Type text into a pane as written, then press Enter if asked. False when tmux refused it. */
+export function sendKeys(target: string, keys: string, enter = false): boolean {
+  // -l: "Escape" is a word here, not a key. A last ";" would end the tmux command unless escaped.
+  const args = keys
+    ? ["send-keys", "-t", target, "-l", "--", keys.replace(/;$/, "\\;")]
+    : [];
+  if (enter) {
+    if (keys) args.push(";");
+    args.push("send-keys", "-t", target, "Enter");
+  }
+  if (args.length === 0) return true;
+  try {
+    execFileSync("tmux", args, { stdio: ["pipe", "pipe", "pipe"] });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function setPaneOption(

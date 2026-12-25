@@ -119,7 +119,8 @@ program
   .description("Restore a saved grid")
   .option("--no-start", "Restore layout only, don't start agents")
   .action((name: string | undefined, opts) =>
-    cmdRestore(name, { noStart: opts.noStart ?? false }),
+    // commander stores --no-start as start: false
+    cmdRestore(name, { noStart: opts.start === false }),
   );
 
 // ─── Status ───

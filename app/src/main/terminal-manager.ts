@@ -85,6 +85,8 @@ interface TerminalInstance {
 
 export class TerminalManager extends EventEmitter {
   private terminals = new Map<string, TerminalInstance>();
+  // Last size the renderer sent per pane. It can arrive before the pane's terminal exists
+  private paneSizes = new Map<string, { cols: number; rows: number }>();
   private defaultShell: string;
   readonly available: boolean;
 
@@ -145,6 +147,12 @@ export class TerminalManager extends EventEmitter {
         error: "node-pty native module not available. Check that the app was built correctly.",
       });
       return;
+    }
+
+    const knownSize = this.paneSizes.get(paneId);
+    if (knownSize) {
+      cols = knownSize.cols;
+      rows = knownSize.rows;
     }
 
     if (this.terminals.has(paneId)) {
@@ -229,13 +237,9 @@ export class TerminalManager extends EventEmitter {
       };
       this.terminals.set(paneId, instance);
 
-      // Step 3: Ensure tmux window matches xterm dimensions
+      // Step 3: Let the tmux window follow the attached client's size. Never call resize-window here:
+      // it sets window-size to manual, and then the window ignores every later resize
       // (Don't send newline — let shell render its own prompt)
-      try {
-        tmuxExec("resize-window", "-t", sessionName, "-x", String(cols), "-y", String(rows));
-      } catch {
-        // Non-fatal
-      }
 
       // Batch PTY output at 5ms intervals (matches VS Code/Colab AI — proven at scale)
       let buffer = "";
@@ -259,6 +263,8 @@ export class TerminalManager extends EventEmitter {
       };
 
       pty.onData((data: string) => {
+        // A killed PTY can still send output after a new one took its pane
+        if (this.terminals.get(paneId) !== instance) return;
         const now = Date.now();
         instance.lastDataAt = now;
         instance.byteCount += data.length;
@@ -343,11 +349,17 @@ export class TerminalManager extends EventEmitter {
       });
 
       pty.onExit(({ exitCode }) => {
+        // kill() already removed this PTY and reported its exit; the pane may hold a new one by now
+        if (this.terminals.get(paneId) !== instance) return;
         if (instance.flushTimer) {
           clearTimeout(instance.flushTimer);
           instance.flushTimer = null;
         }
+        // A restarted pane already holds a newer terminal under this id: the old exit must not touch it
+        const current = this.terminals.get(paneId);
+        if (current && current !== instance) return;
         this.terminals.delete(paneId);
+        flushBuffer(); // Send the last output before the listeners go away
         this.emit("exit", { paneId, exitCode });
       });
 
@@ -371,6 +383,7 @@ export class TerminalManager extends EventEmitter {
   }
 
   resize(paneId: string, cols: number, rows: number): void {
+    this.paneSizes.set(paneId, { cols, rows });
     const instance = this.terminals.get(paneId);
     if (instance) {
       instance.pty.resize(cols, rows);
@@ -386,8 +399,11 @@ export class TerminalManager extends EventEmitter {
         clearTimeout(instance.flushTimer);
         instance.flushTimer = null;
       }
-      instance.pty.kill();
       this.terminals.delete(paneId);
+      instance.pty.kill();
+      // Report the exit now: the PTY's own exit event arrives later, maybe after a respawn.
+      // Code 1 is what a tmux client returns when its terminal is closed.
+      this.emit("exit", { paneId, exitCode: 1 });
     }
     // Also kill the tmux session
     tmuxKillSession(paneId);

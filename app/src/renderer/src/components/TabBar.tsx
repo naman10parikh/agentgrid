@@ -43,6 +43,8 @@ export function TabBar({
 
   const handleTabKeyDown = useCallback(
     (e: KeyboardEvent, index: number) => {
+      // While a tab is being renamed, these keys move the cursor in its input
+      if (panes[index].id === editingId) return;
       let targetIndex: number | null = null;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") {
         e.preventDefault();
@@ -65,7 +67,7 @@ export function TabBar({
         tab?.focus();
       }
     },
-    [panes, onFocus],
+    [editingId, panes, onFocus],
   );
 
   return (

@@ -63,7 +63,9 @@ describe("cmdSend", () => {
   it("sends to the pane that has the label", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     cmdSend("Tests", "run them");
-    expect(sentKeys()).toEqual([["send-keys", "-t", "%4", "run them", "Enter"]]);
+    expect(sentKeys()).toEqual([
+      ["send-keys", "-t", "%4", "-l", "--", "run them", ";", "send-keys", "-t", "%4", "Enter"],
+    ]);
     log.mockRestore();
   });
 
