@@ -331,15 +331,17 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC.PANE_BROADCAST, (_e, args: { text: string }) => {
+    const text = scanBroadcast(args.text);
     for (const pane of gridManager.getAllPanes()) {
-      submitText(pane.id, args.text);
+      submitText(pane.id, text);
     }
     return true;
   });
 
   ipcMain.handle(IPC.PANE_BROADCAST_SUBSET, (_e, args: { paneIds: string[]; text: string }) => {
+    const text = scanBroadcast(args.text);
     for (const id of args.paneIds) {
-      submitText(id, args.text);
+      submitText(id, text);
     }
     return true;
   });
@@ -663,13 +665,17 @@ function registerIpcHandlers(): void {
   });
 
   // ─── Security ───
+  // The switches in Settings > Security keep their state after a restart
+  securityScanner.setConfig(getPreference("securityConfig") ?? {});
   ipcMain.handle(IPC.SECURITY_SCAN, (_e, args: { input: string; paneId?: string }) => {
     return securityScanner.scan(args.input, args.paneId);
   });
   ipcMain.handle(IPC.SECURITY_GET_CONFIG, () => securityScanner.getConfig());
-  ipcMain.handle(IPC.SECURITY_SET_CONFIG, (_e, args: Record<string, boolean>) =>
-    securityScanner.setConfig(args),
-  );
+  ipcMain.handle(IPC.SECURITY_SET_CONFIG, (_e, args: Record<string, boolean>) => {
+    const config = securityScanner.setConfig(args);
+    setPreference("securityConfig", config);
+    return config;
+  });
   ipcMain.handle(IPC.SECURITY_GET_STATS, () => securityScanner.getStats());
   ipcMain.handle(IPC.SECURITY_GET_LOG, (_e, args?: { limit?: number }) =>
     securityScanner.getLog(args?.limit),
@@ -1498,6 +1504,11 @@ function submitText(paneId: string, text: string): void {
   setTimeout(() => terminalManager.write(paneId, "\r"), 100);
 }
 
+/** Check a broadcast once, before it goes to the panes: flags are logged, and Auto-Redact changes the text */
+function scanBroadcast(text: string): string {
+  return securityScanner.scan(text).redacted ?? text;
+}
+
 // ─── Terminal spawning helper ───
 
 // Removes the listeners of a pane's current terminal, so a restart does not send its output twice
@@ -1812,8 +1823,9 @@ function setupRpcServer(): void {
     gridManager.setPaneStatus(p.paneId as string, p.status as PaneStatus),
   );
   rpcServer.register("pane.broadcast", "Send text to all panes", (p) => {
+    const text = scanBroadcast(p.text as string);
     for (const pane of gridManager.getAllPanes()) {
-      submitText(pane.id, p.text as string);
+      submitText(pane.id, text);
     }
     return true;
   });

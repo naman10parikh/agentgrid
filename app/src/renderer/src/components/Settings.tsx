@@ -84,10 +84,10 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
   const [activeSection, setActiveSection] = useState<string>("general");
   const loadedRef = useRef(false);
 
-  // Load settings from electron-store on first open
-  useEffect(() => {
-    if (!isOpen || loadedRef.current) return;
-    loadedRef.current = true;
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  // Show the settings that electron-store holds
+  const load = useCallback(() => {
     window.api?.settings
       ?.getAll()
       .then((stored: Record<string, unknown>) => {
@@ -110,9 +110,29 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
       .catch(() => {
         // IPC not available (dev/test mode) — use defaults
       });
-  }, [isOpen]);
+  }, []);
+
+  // Load them on first open
+  useEffect(() => {
+    if (!isOpen || loadedRef.current) return;
+    loadedRef.current = true;
+    load();
+  }, [isOpen, load]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
+  // A drag that starts in the dialog and ends on the backdrop is a click on the backdrop too
+  const pressedBackdropRef = useRef(false);
+
+  // Take the focus while open: the terminal behind the dialog would get the keys otherwise
+  useEffect(() => {
+    if (!isOpen || !dialogRef.current) return;
+    const previous = document.activeElement as HTMLElement | null;
+    dialogRef.current.focus();
+    return () => {
+      // The dialog is gone by now. Give the focus back, unless something else has taken it
+      if (document.activeElement === document.body) previous?.focus();
+    };
+  }, [isOpen]);
 
   // Focus trap for accessibility
   useEffect(() => {
@@ -120,12 +140,14 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
     const handler = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || !dialogRef.current) return;
       const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        'button:not(:disabled), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
       );
       if (focusable.length === 0) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      const atStart =
+        document.activeElement === first || document.activeElement === dialogRef.current;
+      if (e.shiftKey && atStart) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -140,9 +162,13 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
   // Write each setting change to electron-store via IPC (single source of truth)
   const update = useCallback(<K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
+    setSaveFailed(false);
     // Write to electron-store — skip apiKeys (stored separately)
     if (key !== "apiKeys") {
-      window.api?.settings?.set(key, value).catch(() => {});
+      window.api?.settings?.set(key, value).catch(() => {
+        setSaveFailed(true);
+        load(); // Go back to the value that is stored
+      });
     }
   }, []);
 
@@ -171,13 +197,20 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(20,19,18,0.7)]"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        pressedBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onClick={() => {
+        if (pressedBackdropRef.current) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-dialog-title"
     >
       <div
         ref={dialogRef}
+        tabIndex={-1}
+        style={{ outline: "none" }}
         className="flex h-[520px] w-[680px] overflow-hidden rounded-xl border border-grid-border bg-grid-bg shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -220,14 +253,17 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
 
           {/* Body */}
           <div className="flex-1 overflow-y-auto px-5 py-4">
+            {saveFailed && (
+              <p role="alert" className="mb-4 font-mono text-[12px] text-red-400">
+                Your last change could not be saved.
+              </p>
+            )}
             {activeSection === "general" && <GeneralSection settings={settings} update={update} />}
             {activeSection === "models" && <ModelsSection settings={settings} update={update} />}
             {activeSection === "keys" && (
               <KeysSection settings={settings} updateApiKey={updateApiKey} />
             )}
-            {activeSection === "appearance" && (
-              <AppearanceSection settings={settings} update={update} />
-            )}
+            {activeSection === "appearance" && <AppearanceSection update={update} />}
             {activeSection === "terminal" && (
               <TerminalSection settings={settings} update={update} />
             )}
@@ -306,8 +342,8 @@ function ModelsSection({
           Per-Pane Override
         </div>
         <p className="font-mono text-[10px] leading-relaxed text-grid-fg-muted">
-          Right-click any pane header to change its model individually. This overrides the default
-          for that pane only.
+          Click the gear in a pane header to change its model individually. This overrides the
+          default for that pane only.
         </p>
       </div>
     </div>
@@ -348,24 +384,24 @@ function KeysSection({
 }
 
 function AppearanceSection({
-  settings,
   update,
 }: {
-  settings: AppSettings;
   update: <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => void;
 }) {
   return (
     <div className="space-y-5">
-      <Field label="Theme" desc="Application color scheme">
+      {/* The styles have dark colours only, so dark is what shows whatever was saved */}
+      <Field label="Theme" desc="Only dark is ready. Light is not ready yet.">
         <div className="flex gap-2">
           {(["dark", "light"] as const).map((theme) => (
             <button
               key={theme}
               onClick={() => update("theme", theme)}
+              disabled={theme === "light"}
               className={`flex flex-1 items-center justify-center gap-2 rounded-lg border py-3 font-mono text-xs capitalize transition-colors ${
-                settings.theme === theme
+                theme === "dark"
                   ? "border-grid-accent bg-grid-accent/15 text-grid-accent"
-                  : "border-grid-border text-grid-fg-muted hover:border-grid-border-hover"
+                  : "cursor-not-allowed border-grid-border text-grid-fg-muted opacity-50"
               }`}
             >
               <div
@@ -483,21 +519,17 @@ function GitHubSection() {
         </div>
       </Field>
 
-      <Field label="Pane Integration" desc="Right-click any pane header for GitHub actions">
+      <Field label="Pane Integration" desc="Where the app shows GitHub information">
         <div className="space-y-2">
           <div className="flex items-center gap-2 rounded-md border border-grid-border bg-grid-surface px-3 py-2">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
             <span className="font-mono text-[11px] text-grid-fg-secondary">Create Issue</span>
-            <span className="ml-auto font-mono text-[10px] text-grid-fg-muted">
-              Right-click menu
-            </span>
+            <span className="ml-auto font-mono text-[10px] text-grid-fg-muted">Not ready yet</span>
           </div>
           <div className="flex items-center gap-2 rounded-md border border-grid-border bg-grid-surface px-3 py-2">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
             <span className="font-mono text-[11px] text-grid-fg-secondary">Create PR</span>
-            <span className="ml-auto font-mono text-[10px] text-grid-fg-muted">
-              Right-click menu
-            </span>
+            <span className="ml-auto font-mono text-[10px] text-grid-fg-muted">Not ready yet</span>
           </div>
           <div className="flex items-center gap-2 rounded-md border border-grid-border bg-grid-surface px-3 py-2">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
@@ -618,7 +650,7 @@ function SecuritySection() {
     {
       key: "pathTraversal",
       label: "Path Traversal",
-      desc: "Block ../../ patterns and sensitive file access",
+      desc: "Detect ../../ patterns and sensitive file access",
       color: "#f97316",
     },
     {
@@ -735,7 +767,9 @@ function SecuritySection() {
           Security Log
         </div>
         <p className="font-mono text-[10px] text-grid-fg-muted">
-          All flagged inputs are logged to ~/.agentgrid/security.log. Logs persist across sessions.
+          Broadcasts are checked before they are sent. A flagged one is logged to
+          ~/.agentgrid/security.log and still sent. Text typed straight into a pane is not checked.
+          Logs persist across sessions.
         </p>
       </div>
     </div>
@@ -826,8 +860,17 @@ function CostBudgetSection({
   update: <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => void;
 }) {
   const budgetPresets = [1, 5, 10, 25, 50];
-  // What is being typed. Only a budget inside the limits is saved; leaving the box shows the saved one
+  // What is being typed. It is saved on Enter or on leaving the box, and only when inside the limits:
+  // the first digits of a longer number are not a budget anyone chose
   const [draft, setDraft] = useState<string | null>(null);
+  const typed = useRef<string | null>(null);
+  const save = () => {
+    const usd = parseFloat(typed.current ?? "");
+    typed.current = null;
+    if (usd >= 0.1 && usd <= 1000) update("costBudgetUsd", usd);
+  };
+  // Closing Settings with a key removes the box without a blur
+  useEffect(() => save, []);
 
   return (
     <div className="space-y-4">
@@ -847,10 +890,15 @@ function CostBudgetSection({
             value={draft ?? settings.costBudgetUsd}
             onChange={(e) => {
               setDraft(e.target.value);
-              const usd = parseFloat(e.target.value);
-              if (usd >= 0.1 && usd <= 1000) update("costBudgetUsd", usd);
+              typed.current = e.target.value;
             }}
-            onBlur={() => setDraft(null)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") save();
+            }}
+            onBlur={() => {
+              save();
+              setDraft(null);
+            }}
             className="w-24 rounded border border-grid-border bg-grid-bg px-2 py-1 font-mono text-[11px] text-grid-fg"
           />
           <span className="text-[10px] text-grid-fg-dim">USD per session</span>
@@ -890,6 +938,8 @@ function LicenseSection() {
   const [licenseKey, setLicenseKey] = useState("");
   const [status, setStatus] = useState<"idle" | "validating" | "valid" | "invalid">("idle");
   const [message, setMessage] = useState("");
+  // A key is stored. Editing the box or a failed check does not remove it
+  const [activated, setActivated] = useState(false);
 
   // Load existing key on mount
   useEffect(() => {
@@ -898,6 +948,7 @@ function LicenseSection() {
       .then((key: string) => {
         if (key) {
           setLicenseKey(key);
+          setActivated(true);
           setStatus("valid");
           setMessage("License activated");
         }
@@ -913,6 +964,7 @@ function LicenseSection() {
       if (result?.valid) {
         setStatus("valid");
         setMessage(result.message);
+        setActivated(true);
       } else {
         setStatus("invalid");
         setMessage(result?.message ?? "Invalid key");
@@ -937,6 +989,7 @@ function LicenseSection() {
             onChange={(e) => {
               setLicenseKey(e.target.value);
               if (status !== "idle") setStatus("idle");
+              setMessage("");
             }}
             placeholder="AGRID-XXXX-XXXX-XXXX"
             className="flex-1 rounded-lg border border-grid-border bg-grid-bg px-3 py-2 font-mono text-sm text-grid-fg placeholder:text-grid-fg-dim/50 focus:border-grid-accent/50 focus:outline-none focus:ring-2 focus:ring-grid-accent/20"
@@ -970,10 +1023,10 @@ function LicenseSection() {
         <h4 className="mb-2 font-body text-sm font-medium text-grid-fg-secondary">Current Plan</h4>
         <div className="flex items-center gap-2">
           <span className="rounded bg-grid-accent/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-grid-accent">
-            {status === "valid" ? "PRO" : "FREE"}
+            {activated ? "PRO" : "FREE"}
           </span>
           <span className="font-body text-[12px] text-grid-fg-dim">
-            {status === "valid" ? "All features unlocked" : "Basic features — upgrade for Pro"}
+            {activated ? "All features unlocked" : "Basic features — upgrade for Pro"}
           </span>
         </div>
       </div>
