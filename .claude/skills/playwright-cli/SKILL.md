@@ -1,207 +1,64 @@
 ---
 name: playwright-cli
-description: Automates browser interactions for web testing, form filling, screenshots, and data extraction. Use when the user needs to navigate websites, interact with web pages, fill forms, take screenshots, test web applications, or extract information from web pages.
+description: Drives a test browser from the shell - open, click, fill, screenshot, read the console. Use when testing a web page or checking how it looks.
 allowed-tools: Bash(playwright-cli:*)
 ---
 
-# Browser Automation with playwright-cli
+# Browser testing with playwright-cli
 
-## Quick start
+Use this, not a browser MCP server. Test in WebKit or Playwright's own Chromium, never in the user's own Chrome, and close the browser when you finish. Never load cookies or a saved login from their accounts here.
+
+## The usual run
 
 ```bash
-# open new browser
-playwright-cli open
-# navigate to a page
-playwright-cli goto https://playwright.dev
-# interact with the page using refs from the snapshot
-playwright-cli click e15
-playwright-cli type "page.click"
-playwright-cli press Enter
-# take a screenshot (rarely used, as snapshot is more common)
-playwright-cli screenshot
-# close the browser
-playwright-cli close
+playwright-cli -s=check open http://localhost:3000 --browser=webkit
+playwright-cli -s=check snapshot                 # lists elements with refs such as e15
+playwright-cli -s=check click e15
+playwright-cli -s=check fill e5 "text"
+playwright-cli -s=check console                  # look for errors
+playwright-cli -s=check resize 390 844
+playwright-cli -s=check screenshot --filename=phone.png
+playwright-cli -s=check resize 1280 900
+playwright-cli -s=check screenshot --filename=desktop.png
+playwright-cli -s=check close
 ```
 
-## Commands
+Refs come from the newest snapshot. Take a new one after the page changes. Open each screenshot and look at it. A screenshot nobody read proves nothing.
 
-### Core
+Look for: broken layout, sideways scroll, unreadable text, the wrong fonts or colours, buttons that do nothing, a missing loading or error state.
 
-```bash
-playwright-cli open
-playwright-cli open https://example.com/
-playwright-cli goto https://playwright.dev
-playwright-cli type "search query"
-playwright-cli click e3
-playwright-cli dblclick e7
-playwright-cli fill e5 "user@example.com"
-playwright-cli drag e2 e8
-playwright-cli hover e4
-playwright-cli select e9 "option-value"
-playwright-cli upload ./document.pdf
-playwright-cli check e12
-playwright-cli uncheck e12
-playwright-cli snapshot
-playwright-cli snapshot --filename=after-click.yaml
-playwright-cli eval "document.title"
-playwright-cli eval "el => el.textContent" e5
-playwright-cli dialog-accept
-playwright-cli dialog-accept "confirmation text"
-playwright-cli dialog-dismiss
-playwright-cli resize 1920 1080
-playwright-cli close
-```
+## More commands
 
-### Navigation
+Add `-s=<name>` to each one, as above.
 
 ```bash
-playwright-cli go-back
-playwright-cli go-forward
-playwright-cli reload
-```
-
-### Keyboard
-
-```bash
-playwright-cli press Enter
-playwright-cli press ArrowDown
-playwright-cli keydown Shift
-playwright-cli keyup Shift
-```
-
-### Mouse
-
-```bash
-playwright-cli mousemove 150 300
-playwright-cli mousedown
-playwright-cli mousedown right
-playwright-cli mouseup
-playwright-cli mouseup right
-playwright-cli mousewheel 0 100
-```
-
-### Save as
-
-```bash
-playwright-cli screenshot
-playwright-cli screenshot e5
-playwright-cli screenshot --filename=page.png
-playwright-cli pdf --filename=page.pdf
-```
-
-### Tabs
-
-```bash
-playwright-cli tab-list
-playwright-cli tab-new
-playwright-cli tab-new https://example.com/page
-playwright-cli tab-close
-playwright-cli tab-close 2
-playwright-cli tab-select 0
-```
-
-### Storage (Auth Delegation)
-
-```bash
-# Save/load full browser state (cookies + localStorage + sessionStorage)
-playwright-cli state-save
-playwright-cli state-save auth.json
-playwright-cli state-load auth.json
-
-# Cookies
-playwright-cli cookie-list
-playwright-cli cookie-list --domain=example.com
-playwright-cli cookie-get session_id
-playwright-cli cookie-set session_id abc123
-playwright-cli cookie-set session_id abc123 --domain=example.com --httpOnly --secure
-playwright-cli cookie-delete session_id
-playwright-cli cookie-clear
-
-# LocalStorage
-playwright-cli localstorage-list
-playwright-cli localstorage-get theme
-playwright-cli localstorage-set theme dark
-playwright-cli localstorage-delete theme
-playwright-cli localstorage-clear
-
-# SessionStorage
-playwright-cli sessionstorage-list
-playwright-cli sessionstorage-get step
-playwright-cli sessionstorage-set step 3
-playwright-cli sessionstorage-delete step
-playwright-cli sessionstorage-clear
-```
-
-### Network
-
-```bash
-playwright-cli route "**/*.jpg" --status=404
-playwright-cli route "https://api.example.com/**" --body='{"mock": true}'
-playwright-cli route-list
-playwright-cli unroute "**/*.jpg"
-playwright-cli unroute
-```
-
-### DevTools
-
-```bash
-playwright-cli console
-playwright-cli console warning
-playwright-cli network
+playwright-cli goto <url>            # also: go-back, go-forward, reload
+playwright-cli type "text"           # also: press Enter, keydown Shift, keyup Shift
+playwright-cli hover e4              # also: dblclick e7, drag e2 e8, select e9 "value"
+playwright-cli check e12             # also: uncheck e12, upload ./file.pdf
+playwright-cli dialog-accept         # also: dialog-dismiss
+playwright-cli mousewheel 0 100      # also: mousemove 150 300, mousedown, mouseup
+playwright-cli eval "document.title" # also: eval "el => el.textContent" e5
 playwright-cli run-code "async page => await page.context().grantPermissions(['geolocation'])"
-playwright-cli tracing-start
-playwright-cli tracing-stop
-playwright-cli video-start
-playwright-cli video-stop video.webm
+playwright-cli tab-list              # also: tab-new <url>, tab-select 0, tab-close 2
+playwright-cli network               # also: console warning
+playwright-cli route "https://api.example.com/**" --body='{"mock": true}'   # also: route-list, unroute
+playwright-cli tracing-start         # also: tracing-stop, video-start, video-stop video.webm
+playwright-cli pdf --filename=page.pdf
+playwright-cli list
 ```
 
-## Open parameters
+Stored state is for a test account in our own apps only. Never commit a saved state file.
 
 ```bash
-playwright-cli open --browser=chrome
-playwright-cli open --browser=firefox
-playwright-cli open --browser=webkit
-playwright-cli open --browser=msedge
-playwright-cli open --extension
-playwright-cli open --persistent
-playwright-cli open --profile=/path/to/profile
-playwright-cli open --config=my-config.json
-playwright-cli close
+playwright-cli state-save auth.json  # also: state-load auth.json
+playwright-cli cookie-list           # also: cookie-get, cookie-set, cookie-delete, cookie-clear
+playwright-cli localstorage-list     # also: -get, -set, -delete, -clear; sessionstorage-* is the same
 playwright-cli delete-data
 ```
 
-## Snapshots
+`-s=<name>` keeps your browser apart from other chats' browsers. `close-all` and `kill-all` also stop theirs, so close your own by name.
 
-After each command, playwright-cli provides a snapshot of the current browser state as YAML.
-Use `playwright-cli snapshot` for on-demand snapshots.
+`open` also takes `--persistent`, `--profile=/path` (never the user's Chrome profile), `--config=file.json` and `--browser=firefox`.
 
-## Browser Sessions
-
-```bash
-playwright-cli -s=mysession open example.com --persistent
-playwright-cli -s=mysession click e6
-playwright-cli -s=mysession close
-playwright-cli -s=mysession delete-data
-playwright-cli list
-playwright-cli close-all
-playwright-cli kill-all
-```
-
-## Key Capabilities for Energy Platform
-
-- **Auth delegation**: `state-save`/`state-load` enables saving user's browser auth and injecting into sandbox
-- **Form automation**: Fill forms, click buttons, handle dialogs — for Resy/OpenTable bookings
-- **Multi-tab**: Parallel research across multiple tabs
-- **Network mocking**: Mock APIs for testing, intercept requests
-- **Tracing**: Record + replay for debugging agent browser actions
-- **Video recording**: Capture agent browsing for user review
-- **Cookie management**: Fine-grained auth token management per domain
-
-## Installation
-
-```bash
-# Global
-npm install -g playwright-cli
-# Or via npx
-npx playwright-cli open https://example.com
-```
+If the command is missing: `npm install -g @playwright/cli`. The older package named `playwright-cli` is retired. `playwright-cli --help` decides if a command here has changed.

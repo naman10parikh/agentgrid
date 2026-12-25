@@ -1356,7 +1356,7 @@ cmd_help() {
     agentgrid install-all               Install all missing
 
   ${BOLD}CONTROL${NC}
-    agentgrid dashboard                 ${DIM}Live dashboard (auto-refreshing table)${NC}
+    agentgrid dashboard                 ${DIM}Print the pane table once ('dashboard live' refreshes it)${NC}
     agentgrid status                    All pane statuses (--json for scripts)
     agentgrid add [right|down] [agent]  Add a pane to the grid
     agentgrid swap [up|down]            Swap current pane position

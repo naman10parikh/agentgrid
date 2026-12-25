@@ -133,7 +133,7 @@ program
 program
   .command("dashboard [mode]")
   .alias("dash")
-  .description("Live dashboard (auto-refreshing table)")
+  .description("Print the pane table once ('dashboard live' refreshes it)")
   .action((mode?: string) => cmdDashboard(mode));
 
 // ─── Broadcast ───

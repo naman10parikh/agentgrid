@@ -168,6 +168,43 @@ export function capturePaneOutput(target: string): string {
   return tmuxRun(["capture-pane", "-p", "-t", target]);
 }
 
+/**
+ * The pane id (%42) for a pane id, a ref (session:1.3), an index in the current window, or a label.
+ * Only exact matches count, so text never reaches a pane nobody named. Throws when no pane or several panes match.
+ */
+export function resolvePane(target: string): string {
+  const format =
+    "#{pane_id}|#{window_id}|#{pane_index}|#{session_name}:#{window_index}.#{pane_index}|#{@pane_label}";
+  const windowId = getCurrentWindowId();
+  const panes = tmuxRun(["list-panes", "-a", "-F", format])
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [id = "", window = "", index = "", ref = "", ...label] =
+        line.split("|");
+      return { id, index, ref, label: label.join("|"), here: window === windowId };
+    });
+
+  // ":.3" is tmux's own way to write pane 3 of the current window.
+  const index = target.replace(/^:\./, "");
+  const exact =
+    panes.find((p) => p.id === target || p.ref === target) ??
+    panes.find((p) => p.here && p.index === index);
+  if (exact) return exact.id;
+
+  const named = panes.filter((p) => p.label !== "" && p.label === target);
+  const namedHere = named.filter((p) => p.here);
+  const ids = [
+    ...new Set((namedHere.length > 0 ? namedHere : named).map((p) => p.id)),
+  ];
+  if (ids.length === 1) return ids[0]!;
+  throw new Error(
+    ids.length > 1
+      ? `Several panes are named "${target}". Use a pane id: ${ids.join(", ")}`
+      : `No pane matches "${target}". List them with: agentgrid status --json`,
+  );
+}
+
 export function normalizeAgentName(raw: string): string {
   if (/^\d+\.\d+/.test(raw)) return "claude";
   const map: Record<string, string> = {

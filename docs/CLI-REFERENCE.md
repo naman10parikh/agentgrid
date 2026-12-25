@@ -40,7 +40,7 @@ Create an NxM grid of terminal panes, each running the specified AI agent.
 | Argument | Default  | Description                                                                               |
 | -------- | -------- | ----------------------------------------------------------------------------------------- |
 | `NxM`    | required | Grid dimensions (e.g., `2x3`, `1x4`, `3x3`)                                               |
-| `agent`  | `claude` | AI tool: `claude`, `codex`, `gemini`, `aider`, `goose`, `hermes`, `cline`, or any command |
+| `agent`  | none (plain shells) | AI tool: `claude`, `codex`, `gemini`, `aider`, `goose`, `hermes`, `cline`, or any command |
 
 ### `agentgrid setup`
 
@@ -60,7 +60,7 @@ Flags:
 
 ### `agentgrid dashboard`
 
-Live auto-refreshing dashboard. Shows all pane statuses, updates every 3 seconds.
+Print the status of every pane in the window once. `agentgrid dashboard live` refreshes every 2 seconds.
 
 ### `agentgrid name "label"`
 
@@ -80,7 +80,7 @@ Add a new pane to the grid.
 
 ```bash
 agentgrid add right claude    # Add pane to the right
-agentgrid add below codex     # Add pane below
+agentgrid add down codex      # Add pane below
 ```
 
 ### `agentgrid swap [direction]`
@@ -108,13 +108,13 @@ Close all panes and reset to a single pane.
 
 Show all saved and built-in presets.
 
-### `agentgrid preset save [name]`
+### Create a preset
 
-Save the current grid layout as a named preset.
+Run `agentgrid setup` and give a name when it asks "Save as preset?".
 
-### `agentgrid preset load [name]`
+### `agentgrid launch <name>`
 
-Load a saved preset and recreate the grid.
+Create the grid from a saved preset.
 
 Built-in presets:
 
@@ -146,9 +146,9 @@ Preview all notification sounds.
 
 Disable sound alerts.
 
-### `agentgrid sound on`
+### `agentgrid sound <done|waiting|subagent> <file>`
 
-Re-enable sound alerts.
+Set one sound. After `sound off`, use this to turn each sound on again. There is no `sound on`.
 
 Sounds trigger on:
 

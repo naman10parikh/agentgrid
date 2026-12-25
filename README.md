@@ -476,8 +476,8 @@ A: Yes. The integrated terminal supports tmux. Run `agentgrid 2x2 claude` direct
 
 ```bash
 bash test.sh     # 30+ smoke checks: files, versions, help output, presets, security
-pnpm test        # 48 vitest tests of the TypeScript CLI
-pnpm eval        # smoke, 44 surface checks, and 7 golden tasks run 3 times on a private tmux server
+pnpm test        # vitest tests of the TypeScript CLI
+pnpm eval        # smoke, 46 surface checks, and 7 golden tasks run 3 times on a private tmux server
 ```
 
 The golden tasks drive the real CLI, the MCP server and the plugin hooks: spawn a 2x2 grid, list it as JSON, broadcast
@@ -485,7 +485,8 @@ to every pane, color a pane through the hooks, read status and send to one pane 
 every action in the run log. CI runs the tests and the evals on every push and pull request.
 
 The self-improvement loop (`.github/workflows/improve.yml`, nightly) runs the same evals, then compares the live
-command list and MCP tools with the docs, skills and memory, and writes what to improve to the run summary. It needs
+command list and MCP tools with the docs, skills and memory, and writes what to improve to the run summary and to one
+open issue labelled `proposal`. It needs
 no secret and never pushes or merges.
 
 ## See Also
@@ -505,12 +506,12 @@ Every project in this fleet is graded on the same 11 harness components and on s
 | Memory | ✅ | memory/MEMORY.md:1 (about 785 tokens) + BM25 index src/lib/memory-index.ts:47 (agentgrid memory-search) + memory/LEARNINGS.md (7 rules) |
 | Skills | ✅ | skills/agentgrid/SKILL.md:1, skills/agentgrid-orchestrate/SKILL.md:1, skills/agentgrid-sessions/SKILL.md:1 |
 | Tools/CLIs | ✅ | package.json:7 (bins agentgrid, agentgrid-mcp); agentgrid:1459 (--version) |
-| Hooks | ✅ | .claude/settings.json:4 (SessionStart, PostToolUse) + hooks/hooks.json:4 (plugin pane-status hooks) |
+| Hooks | ✅ | .claude/settings.json:4 (SessionStart, PostToolUse, PreToolUse) + hooks/hooks.json:4 (plugin pane-status hooks) |
 | Sub-agents | ✅ | .claude/agents/grid-operator.md:1, .claude/agents/pane-doctor.md:1 (flat, bundled in .claude-plugin/plugin.json) |
 | MCPs | ✅ | src/mcp-server.ts:36 (own stdio server, 15 tools; bin agentgrid-mcp) + .mcp.json:3 |
-| Dispatch | ✅ | agentgrid:261 (grid) and agentgrid:1132 (broadcast); scheduled run .github/workflows/improve.yml:9 |
-| Evals | ✅ | eval/run.sh:1 (smoke, surfaces 44, golden 7 tasks pass^3) gating CI .github/workflows/test.yml:45 |
-| Observability | ✅ | src/lib/run-log.ts:52 + agentgrid:156 (append-only logs/runs.jsonl) + .claude/hooks/audit-log.sh |
+| Dispatch | ✅ | agentgrid:277 (grid) and agentgrid:1156 (broadcast); scheduled run .github/workflows/improve.yml:9 |
+| Evals | ✅ | eval/run.sh:1 (smoke, surfaces 46, golden 7 tasks pass^3) gating CI .github/workflows/test.yml:45 |
+| Observability | ✅ | src/lib/run-log.ts:52 + agentgrid:172 (append-only logs/runs.jsonl) + .claude/hooks/audit-log.sh |
 | Sandbox/Infra | ✅ | src/commands/sandbox.ts:52 (E2B microVM, e2b dependency package.json:75) |
 | Self-improvement | ✅ | dsip.json:1 (L2) + .github/workflows/improve.yml (nightly loop) + scripts/improve.mjs |
 

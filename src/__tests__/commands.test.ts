@@ -51,6 +51,7 @@ vi.mock("../lib/tmux.js", () => ({
     if (["bash", "zsh", "fish", "sh"].includes(raw)) return "shell";
     return raw;
   }),
+  resolvePane: vi.fn((pane: string) => pane),
   tmuxRun: vi.fn(() => ""),
   tmuxRunRaw: vi.fn(() => ""),
 }));

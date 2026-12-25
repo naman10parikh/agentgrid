@@ -82,5 +82,5 @@ These live at the repo root and are the operating contract — read them directl
 | `memory/`    | harness long-term memory (MEMORY, LEARNINGS, daily/, topics/, archive/)       |
 | `brain/`     | this knowledge graph (MOC + ORG_CONTEXT + ORG_MEMORY)                         |
 | `shared/`    | reserved for code shared across CLI surfaces (see its README)                 |
-| `.claude/`   | inherited harness: rules/, skills/, hooks/, agents/ (sub-agents), commands/   |
+| `.claude/`   | the harness: rules/, skills/, hooks/, agents/ (sub-agents)                    |
 | `.github/`   | issue templates + CI workflow                                                 |

@@ -71,5 +71,5 @@ migration tool, and the `cursor` cask is the editor, not its agent CLI.
 into `install-allowlist.json` with its source; a test fails for any command not listed. An agent with no verifiable
 package gets its vendor's install page instead of a command.
 
-> Inherited cross-cutting rules live in `.claude/rules/` and are glob-loaded every session.
+> Cross-cutting rules live in `.claude/rules/`. `core.md` loads in every chat; the others load only for matching files.
 > Append new entries above this line as they are discovered.

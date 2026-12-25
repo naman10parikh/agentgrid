@@ -4,7 +4,7 @@
 
 agentgrid spawns a grid of AI coding agents (Claude, Codex, Gemini, Aider, Goose, …) in
 one command — each in its own tmux pane — with color-coded status and sound alerts. It is
-both a published **TypeScript CLI** (`src/` → `dist/index.js`) and an optional **Electron
+both a **TypeScript CLI** (`src/` → `dist/index.js`) and an optional **Electron
 desktop app** (`app/`) for visual orchestration. It is also a self-contained agent-native
 harness so a coding agent can improve agentgrid itself.
 
@@ -12,7 +12,7 @@ harness so a coding agent can improve agentgrid itself.
 
 - **CLI: build-green.** `pnpm build` (tsc) compiles cleanly; `pnpm test` (vitest) is green
   with **37 passing tests** across 6 suites (commands, config, init-gen, tmux, agents,
-  constants). Published to npm as `agentgrid` (package version `2.0.0`).
+  constants). Packaged for npm as `agentgrid` (version `2.0.0`), not published yet.
 - **Desktop app: active workspace** under `app/` (version `0.1.0`). Electron + electron-vite
   + React + xterm.js. Carries **475 unit tests** (`pnpm --dir app test`) plus a Playwright
   e2e suite (`app/tests/e2e/`). Built independently because it needs the native `node-pty`

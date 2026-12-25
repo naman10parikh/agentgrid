@@ -5,7 +5,7 @@
 
 ## Architecture Decisions
 
-- agentgrid is two surfaces in one repo: a **TypeScript CLI** (`src/` → `dist/index.js`, not on the npm registry yet) and an optional **Electron desktop app** (`app/`, separate pnpm workspace). The CLI is the npm package; the app is built independently because it needs the native `node-pty` module.
+- agentgrid is two surfaces in one repo: a **CLI** (the bash script `agentgrid`, plus TypeScript in `src/` → `dist/index.js` for the per-pane and harness commands; not on the npm registry yet) and an optional **Electron desktop app** (`app/`, separate pnpm workspace). The CLI is the npm package; the app is built independently because it needs the native `node-pty` module.
 - Built on **tmux**, not a custom daemon/server. Grids are tmux panes (`split-window` + `select-layout tiled`); per-pane metadata uses custom tmux options `@pane_status` and `@pane_label`.
 - IPC for the app has a **single source of truth**: `app/packages/shared/src/types.ts` (`IPCChannels`). `docs/IPC-PROTOCOL.md` documents it; never redeclare channels elsewhere.
 - Rewritten bash → TypeScript + Electron at **v2.0.0** while keeping the `agentgrid` CLI command surface backward-compatible.
@@ -13,7 +13,7 @@
 ## Key Patterns
 
 - **Status color contract:** ⚡ WORKING (blue) · ⏳ WAITING (yellow) · ✅ DONE (green). Only Claude Code sets status, through hooks that call `pane-status.sh`; other agents' panes stay idle (no hooks for them, no exit-code reading).
-- **Two independent test gates:** CLI `pnpm test` (37 tests) and app `pnpm --dir app test` (475 tests) — green the gate for whichever surface you touched.
+- **Two independent test gates:** CLI `pnpm test` and app `pnpm --dir app test` — green the gate for whichever surface you touched.
 - **Never `tmux select-pane`** in code/scripts (steals user focus). Use `capture-pane` to read, `send-keys` to drive.
 - **Sound through DND:** `afplay` (macOS) / `paplay` (Linux) play alerts even under Do Not Disturb / Focus.
 
