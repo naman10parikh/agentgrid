@@ -6,6 +6,7 @@
 import Store from "electron-store";
 import type { GridLayout, TerminalThemeName, CouncilSession } from "../shared/types";
 import { normalizeModel } from "../shared/models";
+import type { SecurityConfig } from "./security";
 
 interface StoreSchema {
   // Workspace
@@ -45,6 +46,7 @@ interface StoreSchema {
   showStatusBar: boolean;
   showControlBar: boolean;
   soundEnabled: boolean;
+  securityConfig?: SecurityConfig; // Unset until a switch in Settings > Security is changed
 
   // Cost tracking
   costBudgetUsd: number;

@@ -5,11 +5,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useState: (initial: unknown) => [initial === "general" ? "cost" : initial, () => {}],
-  useEffect: () => {},
+  useEffect: (effect: () => unknown) => void effects.push(effect),
   useCallback: (fn: unknown) => fn,
   useRef: (initial: unknown) => ({ current: initial }),
 }));
 
+const effects: Array<() => unknown> = [];
 const set = vi.fn(async (_key: string, _value: unknown) => {});
 vi.stubGlobal("window", { api: { settings: { set } } });
 
@@ -39,17 +40,33 @@ describe("Settings budget box", () => {
 
   it("saves nothing while the box is empty, zero or over its limit", async () => {
     const input = await budgetInput();
-    for (const value of ["", "0", "-3", "5000"]) input.props.onChange({ target: { value } });
+    for (const value of ["", "0", "-3", "5000"]) {
+      input.props.onChange({ target: { value } });
+      input.props.onBlur();
+    }
     expect(set).not.toHaveBeenCalled();
   });
 
-  it("saves a budget inside the limits as typed", async () => {
+  it("saves the whole number once the box is left, never its first digits", async () => {
+    const input = await budgetInput();
+    for (const value of ["5", "50", "500", "5000"]) input.props.onChange({ target: { value } });
+    input.props.onBlur();
+    expect(set).not.toHaveBeenCalled();
+
+    for (const value of ["2", "20"]) input.props.onChange({ target: { value } });
+    input.props.onBlur();
+    expect(set.mock.calls).toEqual([["costBudgetUsd", 20]]);
+  });
+
+  it("saves on Enter, and when a key closes Settings with no blur", async () => {
     const input = await budgetInput();
     input.props.onChange({ target: { value: "0.5" } });
-    input.props.onChange({ target: { value: "20" } });
-    expect(set.mock.calls).toEqual([
-      ["costBudgetUsd", 0.5],
-      ["costBudgetUsd", 20],
-    ]);
+    input.props.onKeyDown({ key: "Enter" });
+    expect(set.mock.calls).toEqual([["costBudgetUsd", 0.5]]);
+
+    input.props.onChange({ target: { value: "30" } });
+    const unmount = effects[effects.length - 1]() as () => void; // the budget box renders last
+    unmount();
+    expect(set.mock.calls[1]).toEqual(["costBudgetUsd", 30]);
   });
 });
