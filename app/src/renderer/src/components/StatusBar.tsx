@@ -1,5 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import type { GridLayout } from "../types";
+import { showToast } from "./Toast";
+
+// The budget already warned about. Outside the component, so leaving zen mode does not warn again
+let warnedBudget: number | null = null;
 
 interface TerminalStats {
   byteCount: number;
@@ -7,6 +11,19 @@ interface TerminalStats {
   uptime: number;
   latency: { p50: number; p95: number; samples: number } | null;
 }
+
+// Finished runs. Any other value is the status of a run still going
+const CI_LABELS: Record<string, string> = {
+  success: "pass",
+  failure: "fail",
+  timed_out: "fail",
+  startup_failure: "fail",
+  cancelled: "cancelled",
+  skipped: "skipped",
+  neutral: "neutral",
+  stale: "stale",
+  action_required: "needs action",
+};
 
 interface StatusBarProps {
   grid: GridLayout;
@@ -61,6 +78,16 @@ export function StatusBar({ grid, focusedPaneId }: StatusBarProps) {
         if (total) setLiveCost(total);
         const comp = await window.api?.cost?.getComparison();
         if (comp) setCostComparison(comp);
+        // The alert that Settings > Cost Budget promises, once per budget
+        const budget = await window.api?.cost?.getBudget();
+        if (total && budget && total.costUsd > budget && budget !== warnedBudget) {
+          warnedBudget = budget;
+          showToast(
+            "warning",
+            `Session cost $${total.costUsd.toFixed(2)} is over your $${budget} budget`,
+            10_000,
+          );
+        }
       } catch {
         // IPC not available
       }
@@ -105,6 +132,7 @@ export function StatusBar({ grid, focusedPaneId }: StatusBarProps) {
   useEffect(() => {
     let cancelled = false;
     const cwd = focusedPane?.cwd;
+    setActionsStatus(null); // The last result belongs to another folder
     if (!cwd) return;
     const fetch = async () => {
       try {
@@ -131,6 +159,7 @@ export function StatusBar({ grid, focusedPaneId }: StatusBarProps) {
   const workingCount = grid.panes.filter((p) => p.status === "working").length;
   const errorCount = grid.panes.filter((p) => p.status === "error").length;
   const progress = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+  const ciLabel = CI_LABELS[actionsStatus?.conclusion ?? ""] ?? "run";
   const totalTokens = grid.panes.reduce((sum, p) => sum + (p.metrics?.estimatedTokens ?? 0), 0);
   const totalCost = grid.panes.reduce((sum, p) => sum + (p.metrics?.estimatedCostUsd ?? 0), 0);
 
@@ -299,18 +328,14 @@ export function StatusBar({ grid, focusedPaneId }: StatusBarProps) {
             className={`rounded px-1 py-0.5 ${
               actionsStatus.conclusion === "success"
                 ? "bg-green-500/15 text-green-400"
-                : actionsStatus.conclusion === "failure"
+                : ciLabel === "fail"
                   ? "bg-red-500/15 text-red-400"
                   : "bg-amber-500/15 text-amber-400"
             }`}
             title={`CI: ${actionsStatus.name} — ${actionsStatus.conclusion}`}
           >
             CI:
-            {actionsStatus.conclusion === "success"
-              ? "pass"
-              : actionsStatus.conclusion === "failure"
-                ? "fail"
-                : "run"}
+            {ciLabel}
           </span>
         )}
 

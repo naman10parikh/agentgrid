@@ -141,8 +141,9 @@ server.tool(
     lines: z.number().int().min(1).max(500).default(50).describe("Number of lines to read"),
   },
   async ({ paneId, lines }) => {
-    const result = await rpcCall("terminal.read", { paneId, lines });
-    return { content: [{ type: "text" as const, text: String(result) }] };
+    const result = (await rpcCall("terminal.read", { paneId, lines })) as { lines: string[] } | null;
+    if (!result) throw new Error(`No running terminal in pane ${paneId}`);
+    return { content: [{ type: "text" as const, text: result.lines.join("\n") }] };
   },
 );
 

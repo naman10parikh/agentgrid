@@ -339,8 +339,8 @@ function KeysSection({
       </Field>
       <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">
         <p className="font-mono text-[10px] leading-relaxed text-amber-400/80">
-          Keys are stored in localStorage. They never leave your machine. AgentGrid does not send
-          keys to any server.
+          Keys are not saved, and no pane or voice input uses them yet. Set a key up in the tool that
+          needs it. AgentGrid does not send keys to any server.
         </p>
       </div>
     </div>

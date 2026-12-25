@@ -572,7 +572,7 @@ for i, pane in enumerate(panes):
     agent = pane.get("agent", "")
     if agent:
         subprocess.run(["tmux", "send-keys", "-t", f":.{idx}", agent, "Enter"], check=False)
-print(f"  Launched {total} panes from '{preset_name}'")
+print(f"  Launched {total} panes from '" + "$preset_name" + "'")
 PYEOF
 }
 
@@ -871,7 +871,7 @@ cmd_restore() {
     # Apply names, cd to directories, and restart saved commands
     local start_agents="$( $no_start && echo False || echo True )"
     python3 << PYEOF
-import json, subprocess, time, shutil
+import json, shlex, subprocess, time, shutil
 
 with open("$file") as f: session = json.load(f)
 panes = session.get("panes", [])
@@ -940,7 +940,7 @@ for p in panes:
 
     # cd to saved directory
     if directory:
-        subprocess.run(["tmux", "send-keys", "-t", target, f"cd {directory}", "Enter"], check=False)
+        subprocess.run(["tmux", "send-keys", "-t", target, f"cd {shlex.quote(directory)}", "Enter"], check=False)
 
     # Restart saved command (unless --no-start)
     if start_agents:
@@ -982,14 +982,16 @@ cmd_install_agent() {
     local agent="${1:-}"
     [ -z "$agent" ] && { cmd_agents; return; }
     if [ "$agent" = "all" ]; then
+        local failed=""
         for a in $KNOWN_AGENTS; do
             check_agent_installed "$a" || {
                 local cmd=$(get_agent_install_cmd "$a")
                 local page=$(get_agent_install_page "$a")
-                [ -n "$cmd" ] && { log "Installing ${a}..."; bash -c "$cmd" 2>&1 || true; }
+                [ -n "$cmd" ] && { log "Installing ${a}..."; bash -c "$cmd" 2>&1 || failed="${failed} ${a}"; }
                 if [ -z "$cmd" ] && [ -n "$page" ]; then log "Skipped ${a}: no verified package. Install it from ${page}"; fi
             }
         done
+        [ -n "$failed" ] && { err "Could not install:${failed}"; return 1; }
         log "${GREEN}Done${NC}"; return
     fi
     check_agent_installed "$agent" && { log "${agent} already installed"; return; }
@@ -1133,9 +1135,12 @@ cmd_add() {
     # Optionally name it
     if [ -n "$agent" ] && [ "$agent" != "right" ] && [ "$agent" != "down" ]; then
         # If second arg looks like an agent, start it
-        if check_agent_installed "$agent" || agent_install_hint "$agent" | grep -q .; then
+        # With flags ("claude --model opus"), only the first word is the command.
+        local agent_bin="$agent"
+        case "$agent" in *" -"[A-Za-z-]*) agent_bin="${agent%% *}" ;; esac
+        if check_agent_installed "$agent_bin" || agent_install_hint "$agent_bin" | grep -q .; then
             local add_cmd="$agent"
-            if [ "$agent" = "claude" ]; then add_cmd="claude --effort max"; fi
+            if [ "$agent_bin" = "claude" ] && [[ "$agent" != *"--effort"* ]]; then add_cmd="$agent --effort max"; fi
             tmux send-keys "$add_cmd" Enter 2>/dev/null
             log "Added pane → ${BOLD}${agent}${NC}"
         else
@@ -1159,8 +1164,11 @@ cmd_broadcast() {
     local w=$(tmux display-message -p '#{window_id}') t="$*" c=0
     local panes=$(tmux list-panes -t "$w" -F '#{pane_id}' 2>/dev/null)
     [ -z "$panes" ] && { err "No panes found in current window"; return 1; }
+    # tmux reads a last ";" as the end of its command unless it is escaped.
+    case "$t" in *";") t="${t%;}\\;" ;; esac
     # "--": text that starts with a dash is not a flag. Count only the panes that took it.
     for p in $panes; do if tmux send-keys -t "$p" -- "$t" Enter 2>/dev/null; then c=$((c+1)); fi; done
+    [ "$c" -eq 0 ] && { err "tmux refused the message in every pane"; ag_record_run broadcast error "0 panes" "$(date +%s)"; return 1; }
     log "Broadcast to ${BOLD}${c}${NC} panes"
     ag_record_run broadcast ok "${c} panes" "$(date +%s)"
 }
@@ -1429,6 +1437,7 @@ case "$COMMAND" in
     install)     cmd_install_agent "$@" ;;
     install-all) cmd_install_agent "all" ;;
     sound)       cmd_sound "$@" ;;
+    play-sound)  play_sound "${1:-}" ;;  # internal: the Claude Code hooks from install.sh call this
     name)        cmd_name "$@" ;;
     status)      cmd_status "$@" ;;  # supports --json flag
     broadcast)   cmd_broadcast "$@" ;;

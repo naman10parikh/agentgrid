@@ -60,6 +60,17 @@ describe("MCP session_save", () => {
   });
 });
 
+describe("MCP session names", () => {
+  it("refuses a name that breaks out of the script's Python or its sessions folder", () => {
+    vi.mocked(execFileSync).mockClear();
+    for (const name of ["Bob's grid", "../config", 'x" + y + "', "{x}"]) {
+      expect(callTool("session_save", { name })).toContain("ERROR: a session name");
+      expect(callTool("session_restore", { name })).toContain("ERROR: a session name");
+    }
+    expect(execFileSync).not.toHaveBeenCalled();
+  });
+});
+
 describe("MCP grid_create", () => {
   beforeEach(() => {
     vi.mocked(execFileSync).mockClear();
@@ -99,6 +110,16 @@ describe("MCP pane_rename", () => {
     });
     expect(callTool("pane_rename", { pane: "Builder 1", name: "Tests" })).toContain("ERROR: can't find pane");
     expect(execFileSync).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MCP pane_rename target", () => {
+  it("lets a bare index mean only a pane of this window, and refuses an empty pane", () => {
+    vi.mocked(execFileSync).mockClear();
+    expect(callTool("pane_rename", { pane: "", name: "Tests" })).toContain("ERROR");
+    expect(execFileSync).not.toHaveBeenCalled();
+    for (const pane of ["5", "%5", "work:1.5"]) callTool("pane_rename", { pane, name: "Tests" });
+    expect(vi.mocked(execFileSync).mock.calls.map((c) => c[1]?.[3])).toEqual([":.5", "%5", "work:1.5"]);
   });
 });
 

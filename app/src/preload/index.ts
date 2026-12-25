@@ -6,7 +6,33 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { IPC } from "../shared/types";
 import type { CliTool, GridLayout, PaneStatus, ToolConfig } from "../shared/types";
 
+// The commands the application menu sends to the window, each on its own "menu:<command>" channel
+const MENU_COMMANDS = [
+  "new-grid",
+  "new-pane",
+  "command-palette",
+  "equalize",
+  "broadcast",
+  "next-pane",
+  "prev-pane",
+  "focus-pane",
+] as const;
+
 const api = {
+  // ─── Menu ───
+  menu: {
+    onCommand: (callback: (command: (typeof MENU_COMMANDS)[number], index?: number) => void) => {
+      const unsubscribes = MENU_COMMANDS.map((command) => {
+        const handler = (_e: Electron.IpcRendererEvent, index?: number) => callback(command, index);
+        ipcRenderer.on(`menu:${command}`, handler);
+        return () => ipcRenderer.removeListener(`menu:${command}`, handler);
+      });
+      return () => {
+        for (const unsubscribe of unsubscribes) unsubscribe();
+      };
+    },
+  },
+
   // ─── Grid ───
   grid: {
     create: (
@@ -27,7 +53,8 @@ const api = {
 
   // ─── Pane ───
   pane: {
-    add: (agent: CliTool, cwd: string) => ipcRenderer.invoke(IPC.PANE_ADD, { agent, cwd }),
+    add: (agent: CliTool, cwd: string, model?: string, effort?: string) =>
+      ipcRenderer.invoke(IPC.PANE_ADD, { agent, cwd, model, effort }),
     remove: (paneId: string) => ipcRenderer.invoke(IPC.PANE_REMOVE, { paneId }),
     rename: (paneId: string, label: string) =>
       ipcRenderer.invoke(IPC.PANE_RENAME, { paneId, label }),
@@ -39,7 +66,8 @@ const api = {
     broadcast: (text: string) => ipcRenderer.invoke(IPC.PANE_BROADCAST, { text }),
     broadcastSubset: (paneIds: string[], text: string) =>
       ipcRenderer.invoke(IPC.PANE_BROADCAST_SUBSET, { paneIds, text }),
-    restart: (paneId: string) => ipcRenderer.invoke(IPC.PANE_RESTART, { paneId }),
+    restart: (paneId: string, agent?: CliTool) =>
+      ipcRenderer.invoke(IPC.PANE_RESTART, { paneId, agent }),
     setModel: (paneId: string, model: string) =>
       ipcRenderer.invoke(IPC.PANE_SET_MODEL, { paneId, model }),
     setEffort: (paneId: string, effort: string) =>
@@ -55,7 +83,12 @@ const api = {
     // The recent output stays after the first replay: the dashboard, graph and zoom views unmount panes,
     // and a pane that mounts again starts with an empty terminal.
     const MAX_BUFFER_CHARS = 500_000;
-    const paneBuffers = new Map<string, { chunks: string[]; size: number }>();
+    // tmux turns modes such as bracketed paste and the alternate screen on once, when it attaches. `modes`
+    // keeps the last state of each one set in dropped output, so a later replay can set it again.
+    const paneBuffers = new Map<
+      string,
+      { chunks: string[]; size: number; modes: Map<string, string> }
+    >();
     // Questions tmux asks the terminal. The first replay must answer them; a later one must not, since the
     // answers would reach the pane as typed text.
     const withoutQueries = (data: string): string =>
@@ -76,7 +109,7 @@ const api = {
         // Also buffer for the pane's next mount, dropping the oldest output past the limit
         let buf = paneBuffers.get(payload.paneId);
         if (!buf) {
-          buf = { chunks: [], size: 0 };
+          buf = { chunks: [], size: 0, modes: new Map() };
           paneBuffers.set(payload.paneId, buf);
         }
         const data = subscribedPanes.has(payload.paneId)
@@ -85,7 +118,14 @@ const api = {
         buf.chunks.push(data);
         buf.size += data.length;
         while (buf.size > MAX_BUFFER_CHARS && buf.chunks.length > 1) {
-          buf.size -= buf.chunks.shift()!.length;
+          const dropped = buf.chunks.shift()!;
+          buf.size -= dropped.length;
+          for (const [, ids, state] of dropped.matchAll(/\x1b\[\?([\d;]+)([hl])/g)) {
+            for (const id of ids.split(";")) {
+              buf.modes.delete(id); // Keep the order they were last set in: the mouse modes replace each other
+              buf.modes.set(id, state);
+            }
+          }
         }
       },
     );
@@ -147,6 +187,10 @@ const api = {
         subscribedPanes.add(paneId);
         const buf = paneBuffers.get(paneId);
         if (!buf) return;
+        if (buf.modes.size > 0) {
+          const data = [...buf.modes].map(([id, state]) => `\x1b[?${id}${state}`).join("");
+          callback({ paneId, data });
+        }
         for (const data of buf.chunks) callback({ paneId, data });
         buf.chunks = buf.chunks.map(withoutQueries);
         buf.size = buf.chunks.reduce((total, data) => total + data.length, 0);

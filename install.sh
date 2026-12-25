@@ -87,13 +87,18 @@ fi
 chmod +x "${INSTALL_DIR}/agentgrid" "${INSTALL_DIR}/agentgrid-pane-status" 2>/dev/null
 
 # ─── 4. PATH ───
+SHELL="${SHELL:-}"
 SHELL_RC=""
 [ -f "${HOME}/.zshrc" ] && SHELL_RC="${HOME}/.zshrc"
+# A new Mac has no .zshrc yet, and zsh never reads .bashrc. The line below creates the file.
+[ "${SHELL##*/}" = "zsh" ] && SHELL_RC="${HOME}/.zshrc"
 [ -z "$SHELL_RC" ] && [ -f "${HOME}/.bashrc" ] && SHELL_RC="${HOME}/.bashrc"
 
 if [ -n "$SHELL_RC" ] && ! grep -q "\.local/bin" "$SHELL_RC" 2>/dev/null; then
     echo 'export PATH="${HOME}/.local/bin:${PATH}"' >> "$SHELL_RC"
     log "Added to PATH in $(basename "$SHELL_RC")"
+elif [ -z "$SHELL_RC" ]; then
+    log "${YELLOW}Add ~/.local/bin to your PATH to run agentgrid${NC}"
 fi
 export PATH="${HOME}/.local/bin:${PATH}"
 
@@ -106,7 +111,8 @@ if [ -n "$SCRIPT_DIR" ] && [ -d "${SCRIPT_DIR}/presets" ]; then
     cp "${SCRIPT_DIR}"/presets/*.json "${CONFIG_DIR}/presets/" 2>/dev/null || true
     log "Presets installed: $(ls "${CONFIG_DIR}/presets/"*.json 2>/dev/null | wc -l | tr -d ' ') presets"
 else
-    for preset in dev-sprint mixed-agents research-swarm; do
+    for preset in dev-sprint mixed-agents research-swarm design-sprint research-sprint sparc-pipeline \
+        anti-drift-squad full-company earning-factory; do
         curl -fsSL "https://raw.githubusercontent.com/naman10parikh/agentgrid/main/presets/${preset}.json" -o "${CONFIG_DIR}/presets/${preset}.json" 2>/dev/null || true
     done
     log "Presets: $(ls "${CONFIG_DIR}/presets/"*.json 2>/dev/null | wc -l | tr -d ' ') installed"
@@ -178,6 +184,8 @@ set -g default-terminal "tmux-256color"
 set -ag terminal-overrides ",xterm-256color:RGB"
 set -g history-limit 50000
 TMUXEOF
+    # A tmux server that is already running does not read the file by itself, and grids need pane-base-index 1.
+    tmux source-file "$TMUX_CONF" 2>/dev/null || true
     log "tmux: ${GREEN}configured${NC}"
 else
     log "tmux: ${GREEN}already configured${NC}"
@@ -192,13 +200,10 @@ if [ -d "$CLAUDE_DIR" ] || command -v claude &>/dev/null; then
     mkdir -p "$CLAUDE_DIR"
     CLAUDE_SETTINGS="${CLAUDE_DIR}/settings.json"
 
-    if [ "$PLATFORM" = "macos" ]; then
-        SOUND_DONE="afplay /System/Library/Sounds/Glass.aiff &"
-        SOUND_WAIT="afplay /System/Library/Sounds/Tink.aiff &"
-    else
-        SOUND_DONE="paplay /usr/share/sounds/freedesktop/stereo/complete.oga 2>/dev/null &"
-        SOUND_WAIT="paplay /usr/share/sounds/freedesktop/stereo/message.oga 2>/dev/null &"
-    fi
+    # Played through the CLI, so what "agentgrid sound" sets (a custom file, or off) holds for the hooks too.
+    # $PATH is read when the hook runs: a person who moved to the clone has deleted the copy in INSTALL_DIR.
+    SOUND_DONE="PATH=${INSTALL_DIR}:\$PATH agentgrid play-sound done >/dev/null 2>&1 &"
+    SOUND_WAIT="PATH=${INSTALL_DIR}:\$PATH agentgrid play-sound waiting >/dev/null 2>&1 &"
 
     python3 << PYEOF
 import json, os
@@ -213,6 +218,16 @@ except ValueError as e:
     raise SystemExit(0)
 h = s.setdefault("hooks", {})
 ps = "$PANE_STATUS"
+# Hooks from an older install play one fixed file. Point them at the sound settings.
+old = {
+    f"{ps} needs-input 2>/dev/null; afplay /System/Library/Sounds/Tink.aiff &": f"{ps} needs-input 2>/dev/null; $SOUND_WAIT",
+    f"{ps} needs-input 2>/dev/null; paplay /usr/share/sounds/freedesktop/stereo/message.oga 2>/dev/null &": f"{ps} needs-input 2>/dev/null; $SOUND_WAIT",
+    f"{ps} done 2>/dev/null; afplay /System/Library/Sounds/Glass.aiff &": f"{ps} done 2>/dev/null; $SOUND_DONE",
+    f"{ps} done 2>/dev/null; paplay /usr/share/sounds/freedesktop/stereo/complete.oga 2>/dev/null &": f"{ps} done 2>/dev/null; $SOUND_DONE",
+}
+for entry in h.get("PermissionRequest",[]) + h.get("Stop",[]):
+    for hook in entry.get("hooks",[]):
+        if hook.get("command") in old: hook["command"] = old[hook["command"]]
 def has(lst):
     return any("agentgrid" in hook.get("command","") for entry in lst for hook in entry.get("hooks",[]))
 if not has(h.get("UserPromptSubmit",[])):

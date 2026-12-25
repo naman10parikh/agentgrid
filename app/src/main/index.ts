@@ -12,6 +12,7 @@ import {
   Notification,
   Tray,
   nativeImage,
+  shell,
   type MenuItemConstructorOptions,
 } from "electron";
 import { basename, join } from "path";
@@ -100,6 +101,12 @@ function logCEO(entry: Omit<CEOLogEntry, "timestamp">): void {
     mainWindow.webContents.send(IPC.CEO_LOG_ENTRY, full);
   }
 }
+
+// Without a listener, Node throws an "error" event, and the caller stops halfway through its panes
+terminalManager.on("error", (payload: { paneId: string; error: string }) => {
+  gridManager.setPaneStatus(payload.paneId, "error");
+  logCEO({ level: "error", message: payload.error, paneId: payload.paneId });
+});
 
 // ─── Shared Task List ───
 interface SharedTask {
@@ -196,6 +203,8 @@ function registerIpcHandlers(): void {
         effort?: string;
       },
     ) => {
+      // The new grid replaces the old one: an agent left running would have no pane to see or close it in
+      for (const paneId of terminalManager.getAll()) terminalManager.kill(paneId);
       const grid = gridManager.create(args.rows, args.cols, args.agent, args.cwd);
       logCEO({
         level: "info",
@@ -209,6 +218,8 @@ function registerIpcHandlers(): void {
         pane.model = args.agent === "claude" ? normalizeModel(args.model) || undefined : undefined;
         pane.effort = (args.effort || "max") as import("../shared/types").EffortLevel;
         setTimeout(() => {
+          // The pane can be closed, or its grid replaced, before its turn comes
+          if (!gridManager.findPane(pane.id)) return;
           spawnTerminalForPane(pane.id, args.cwd, args.agent);
         }, i * 500);
       }
@@ -266,9 +277,17 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.GRID_REDO, () => gridManager.redo());
 
   // Pane
-  ipcMain.handle(IPC.PANE_ADD, (_e, args: { agent: CliTool; cwd: string }) => {
+  type PaneAddArgs = { agent: CliTool; cwd: string; model?: string; effort?: string };
+  ipcMain.handle(IPC.PANE_ADD, (_e, args: PaneAddArgs) => {
     const pane = gridManager.addPane(args.agent, args.cwd);
     if (pane) {
+      // Only Claude Code takes a model from the app, as in GRID_CREATE. A split sends no model or effort:
+      // it gets the saved defaults, like any new pane
+      if (args.agent === "claude") {
+        pane.model = normalizeModel(args.model ?? getPreference("defaultModel")) || undefined;
+        args.effort ||= getPreference("defaultEffort");
+      }
+      if (args.effort) pane.effort = args.effort as import("../shared/types").EffortLevel;
       spawnTerminalForPane(pane.id, args.cwd, args.agent);
       logCEO({
         level: "info",
@@ -313,14 +332,14 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.PANE_BROADCAST, (_e, args: { text: string }) => {
     for (const pane of gridManager.getAllPanes()) {
-      terminalManager.write(pane.id, args.text + "\n");
+      submitText(pane.id, args.text);
     }
     return true;
   });
 
   ipcMain.handle(IPC.PANE_BROADCAST_SUBSET, (_e, args: { paneIds: string[]; text: string }) => {
     for (const id of args.paneIds) {
-      terminalManager.write(id, args.text + "\n");
+      submitText(id, args.text);
     }
     return true;
   });
@@ -361,9 +380,13 @@ function registerIpcHandlers(): void {
     return result.filePaths[0];
   });
 
-  ipcMain.handle(IPC.PANE_RESTART, (_e, args: { paneId: string }) => {
+  ipcMain.handle(IPC.PANE_RESTART, (_e, args: { paneId: string; agent?: CliTool }) => {
     const pane = gridManager.findPane(args.paneId);
     if (!pane) return false;
+    if (args.agent && args.agent !== pane.agent) {
+      pane.agent = args.agent;
+      pane.model = undefined; // The model was picked for the old agent
+    }
     terminalManager.kill(args.paneId);
     gridManager.setPaneStatus(args.paneId, "idle");
     spawnTerminalForPane(args.paneId, pane.cwd, pane.agent);
@@ -625,11 +648,11 @@ function registerIpcHandlers(): void {
       color: persona.color,
       icon: persona.icon,
     };
-    // Inject system prompt into terminal via Claude's /system command if running
+    // Send the persona to the running agent as a prompt: Claude Code has no /system command
     if (terminalManager.has(args.paneId)) {
       // Send the persona's system prompt as an append instruction
       const promptText = `You are now operating as: ${persona.name}. ${persona.systemPrompt}`;
-      terminalManager.write(args.paneId, `/system ${promptText}\n`);
+      submitText(args.paneId, promptText);
     }
     logCEO({
       level: "info",
@@ -686,7 +709,7 @@ function registerIpcHandlers(): void {
         for (const pane of grid.panes) {
           const mission = missions[pane.label];
           if (mission && terminalManager.has(pane.id)) {
-            terminalManager.write(pane.id, mission + "\n");
+            submitText(pane.id, mission);
             logCEO({
               level: "info",
               message: `Mission injected into ${pane.label}`,
@@ -740,7 +763,8 @@ function registerIpcHandlers(): void {
 
   // Preset info — read raw data for preview without activating (Feature #20)
   ipcMain.handle(IPC.PRESET_INFO, (_e, args: { name: string }) => {
-    return gridManager.readPresetRaw(args.name);
+    const raw = gridManager.readPresetRaw(args.name);
+    return raw ? { ...raw, isBuiltIn: !gridManager.isUserPreset(args.name) } : null;
   });
 
   // Preset history — last 5 loaded presets (Feature #25)
@@ -1117,12 +1141,12 @@ function registerIpcHandlers(): void {
       const prompt = `COUNCIL DELIBERATION: "${args.topic}"\nRespond with your position (approve/reject/modify) and reasoning (2-3 sentences).`;
       if (mode === "parallel") {
         for (const paneId of args.paneIds) {
-          terminalManager.write(paneId, prompt + "\n");
+          submitText(paneId, prompt);
         }
       } else {
         // Debate: first speaker only
         const first = args.paneIds[0];
-        if (first) terminalManager.write(first, prompt + "\n");
+        if (first) submitText(first, prompt);
       }
       logCEO({
         level: "decision",
@@ -1158,9 +1182,9 @@ function registerIpcHandlers(): void {
           const ctx = session.votes
             .map((v) => `[${v.label}] ${v.position.toUpperCase()}: ${v.reasoning}`)
             .join("\n");
-          terminalManager.write(
+          submitText(
             nextPaneId,
-            `COUNCIL DELIBERATION: "${session.topic}"\n\nPrior positions:\n${ctx}\n\nYour turn. State position + reasoning.\n`,
+            `COUNCIL DELIBERATION: "${session.topic}"\n\nPrior positions:\n${ctx}\n\nYour turn. State position + reasoning.`,
           );
         }
       }
@@ -1208,9 +1232,9 @@ function registerIpcHandlers(): void {
     const advocate = candidates[Math.floor(Math.random() * candidates.length)];
     if (!advocate) return null;
     session.devilsAdvocateId = advocate.paneId;
-    terminalManager.write(
+    submitText(
       advocate.paneId,
-      `DEVIL'S ADVOCATE: The majority voted "${majority}" on "${session.topic}".\nYou MUST argue "${opposite}". Find the strongest counter-arguments.\nPOSITION: ${opposite}\nREASONING: [your counter-argument]\n`,
+      `DEVIL'S ADVOCATE: The majority voted "${majority}" on "${session.topic}".\nYou MUST argue "${opposite}". Find the strongest counter-arguments.\nPOSITION: ${opposite}\nREASONING: [your counter-argument]`,
     );
     logCEO({ level: "decision", message: `Devil's advocate: ${advocate.label} (${opposite})` });
     return { paneId: advocate.paneId, label: advocate.label, position: opposite };
@@ -1465,6 +1489,15 @@ function clearPaneTimer(paneId: string): void {
   }
 }
 
+// ─── Terminal input helper ───
+
+/** Type text into a pane, then press Enter. Enter is \r: agent CLIs read \n (Ctrl+J) as a new line in the prompt */
+function submitText(paneId: string, text: string): void {
+  terminalManager.write(paneId, text);
+  // Enter goes on its own, after the text: in the same write it can be taken for part of a paste
+  setTimeout(() => terminalManager.write(paneId, "\r"), 100);
+}
+
 // ─── Terminal spawning helper ───
 
 // Removes the listeners of a pane's current terminal, so a restart does not send its output twice
@@ -1585,6 +1618,9 @@ function spawnTerminalForPane(paneId: string, cwd: string, agent: CliTool): void
     const allArgs = [...args, ...(paneConfig?.customFlags ?? [])];
     const launchCmd = [command, ...allArgs].join(" ");
     setTimeout(() => {
+      // A restart during the delay put a newer terminal in this pane, which gets its own launch command
+      const current = paneListenerCleanups.get(paneId);
+      if (current && current !== removeListeners) return;
       // Verify PTY is still alive before writing
       if (terminalManager.isAlive(paneId)) {
         terminalManager.write(paneId, `${launchCmd}\n`);
@@ -1777,7 +1813,7 @@ function setupRpcServer(): void {
   );
   rpcServer.register("pane.broadcast", "Send text to all panes", (p) => {
     for (const pane of gridManager.getAllPanes()) {
-      terminalManager.write(pane.id, (p.text as string) + "\n");
+      submitText(pane.id, p.text as string);
     }
     return true;
   });
@@ -1786,13 +1822,22 @@ function setupRpcServer(): void {
     gridManager.loadPreset(p.name as string),
   );
   rpcServer.register("terminal.write", "Write data to a terminal pane", (p) => {
+    // The caller reports a send as done, so a pane with no terminal must be an error
+    if (!terminalManager.has(p.paneId as string)) {
+      throw new Error(`No running terminal in pane ${p.paneId}`);
+    }
     terminalManager.write(p.paneId as string, p.data as string);
     return true;
   });
-  rpcServer.register("terminal.read", "Read last N lines from a pane (via stats)", (p) => {
+  rpcServer.register("terminal.read", "Read last N lines from a pane, with its stats", (p) => {
     const stats = terminalManager.getStats(p.paneId as string);
     return stats
-      ? { byteCount: stats.byteCount, uptime: stats.uptime, latency: stats.latency }
+      ? {
+          lines: terminalManager.getRecentLines(p.paneId as string, (p.lines as number) ?? 50),
+          byteCount: stats.byteCount,
+          uptime: stats.uptime,
+          latency: stats.latency,
+        }
       : null;
   });
   rpcServer.register("health.getAll", "Get health status of all terminals", () =>
@@ -1842,6 +1887,18 @@ function setupAutoUpdater(): void {
     // electron-updater not available in dev
   }
 }
+
+// Links open in the system browser (Feature 52). Without a handler, Electron opens them in an app window
+app.on("web-contents-created", (_e, contents) => {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url).catch((err: Error) => {
+        console.error("Could not open link:", err.message);
+      });
+    }
+    return { action: "deny" };
+  });
+});
 
 app.whenReady().then(() => {
   registerIpcHandlers();

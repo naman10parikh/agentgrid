@@ -39,11 +39,17 @@ export function cmdInstall(agent: string): void {
   }
 
   if (agent === "all") {
+    const failed: string[] = [];
     for (const a of KNOWN_AGENTS) {
       if (!checkAgentInstalled(a)) {
         console.log(chalk.magenta("[agentgrid]") + ` Installing ${a}...`);
-        installAgent(a);
+        // An agent with no command only gets its vendor's page shown: that is a skip, not a failure.
+        if (!installAgent(a) && getAgentInstallCmd(a)) failed.push(a);
       }
+    }
+    if (failed.length > 0) {
+      console.error(chalk.red("[agentgrid]") + ` Could not install: ${failed.join(" ")}`);
+      process.exit(1);
     }
     console.log(chalk.magenta("[agentgrid]") + ` ${chalk.green("Done")}`);
     return;

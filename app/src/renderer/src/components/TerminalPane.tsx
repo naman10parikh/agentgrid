@@ -21,8 +21,10 @@ interface TerminalPaneProps {
   onZoom?: () => void;
   onClose: () => void;
   onRename: (label: string) => void;
+  onAgentChange?: (agent: PaneConfig["agent"]) => void;
   onModelChange?: (model: string) => void;
   onEffortChange?: (effort: string) => void;
+  onCwdChange?: (cwd: string) => void;
   onSplit?: (direction: "horizontal" | "vertical") => void;
   draggable?: boolean;
   onDragStart?: () => void;
@@ -39,8 +41,10 @@ export function TerminalPane({
   onZoom,
   onClose,
   onRename,
+  onAgentChange,
   onModelChange,
   onEffortChange,
+  onCwdChange,
   onSplit,
   draggable: isDraggable,
   onDragStart: onHeaderDragStart,
@@ -99,8 +103,18 @@ export function TerminalPane({
       cursorBlink: true,
       cursorStyle: "block",
       allowTransparency: true,
+      allowProposedApi: true, // term.unicode throws without it, so the Unicode 11 widths below never load
       scrollback: 50000,
       fastScrollModifier: "alt",
+      // A program's own hyperlink can show other text than its address, so ask first, as xterm's default
+      // does. That default opens an empty window before the address is set, which the main process denies
+      linkHandler: {
+        activate: (_e, uri) => {
+          if (window.confirm(`Open ${uri}?\n\nWARNING: This link could be dangerous`)) {
+            window.open(uri, "_blank");
+          }
+        },
+      },
       smoothScrollDuration: 0, // Instant scroll — zero overhead
     });
 
@@ -139,6 +153,9 @@ export function TerminalPane({
 
     // Copy-on-select (Feature 58)
     term.onSelectionChange(() => {
+      // The search bar selects its matches too. A mouse selection focuses the terminal first; a match does
+      // not, and it must not replace what the person copied
+      if (!term.element?.contains(document.activeElement)) return;
       const selection = term.getSelection();
       if (selection) {
         navigator.clipboard.writeText(selection).catch(() => {
@@ -168,12 +185,32 @@ export function TerminalPane({
             term.options.cursorStyle = saved.terminalCursorStyle as "bar" | "block" | "underline";
           if (saved.terminalCursorBlink !== undefined)
             term.options.cursorBlink = saved.terminalCursorBlink as boolean;
+          if (saved.terminalScrollback)
+            term.options.scrollback = saved.terminalScrollback as number;
           requestAnimationFrame(() => fitAddon.fit());
         })
         .catch(() => {
           /* no-op in mock mode */
         });
     }
+
+    // A change made in Settings applies to the open terminals too
+    const unsubSettings = window.api?.settings?.onChange?.(({ key, value }) => {
+      if (key === "terminalFontSize") {
+        term.options.fontSize = value as number;
+        requestAnimationFrame(() => {
+          try {
+            fitAddon.fit();
+          } catch {
+            // Container not visible yet
+          }
+        });
+      }
+      if (key === "terminalScrollback") term.options.scrollback = value as number;
+      if (key === "terminalCursorStyle")
+        term.options.cursorStyle = value as "bar" | "block" | "underline";
+      if (key === "terminalCursorBlink") term.options.cursorBlink = value as boolean;
+    });
 
     // Restore scrollback from previous session (Feature 50)
     if (window.api?.terminal?.restoreScrollback) {
@@ -336,6 +373,7 @@ export function TerminalPane({
       if (inferStatus) inferStatus();
       if (statusDebounce) clearTimeout(statusDebounce);
       if (unsubCompaction) unsubCompaction();
+      if (unsubSettings) unsubSettings();
       term.dispose();
     };
   }, [pane.id]);
@@ -563,6 +601,7 @@ export function TerminalPane({
           paneId={pane.id}
           onChangeCwd={(cwd: string) => {
             window.api?.pane?.setCwd(pane.id, cwd);
+            onCwdChange?.(cwd);
           }}
           onChangeModel={(model: string) => {
             // A typed /model also saves the choice as the person's default for every new session, so the
@@ -586,11 +625,12 @@ export function TerminalPane({
               });
             onEffortChange?.(effort);
           }}
-          onChangeAgent={(agent: string) => {
+          onChangeAgent={(agent) => {
             // Agent change requires full pane restart
-            window.api?.pane?.restart(pane.id).catch(() => {
+            window.api?.pane?.restart(pane.id, agent).catch(() => {
               console.warn("[TerminalPane] Failed to restart pane for agent change");
             });
+            onAgentChange?.(agent);
           }}
           onChangeAppearance={(key, value) => {
             const term = terminalRef.current;

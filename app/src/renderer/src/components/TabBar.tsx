@@ -136,6 +136,9 @@ export function TabBar({
                   if (e.key === "Escape") setEditingId(null);
                 }}
                 onBlur={() => handleEditSubmit(pane.id)}
+                // The tab's own handlers would restart the rename or focus the terminal
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
                 className="w-full bg-transparent font-mono text-[11px] text-grid-fg outline-none"
                 autoFocus
               />

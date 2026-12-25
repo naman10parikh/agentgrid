@@ -187,7 +187,11 @@ const CREDENTIAL_PATTERNS: Array<{ pattern: RegExp; label: string; replacement: 
     label: "anthropic-key",
     replacement: "[ANTHROPIC_KEY]",
   },
-  { pattern: /\bghp_[A-Za-z0-9]{36,}\b/g, label: "github-pat", replacement: "[GITHUB_PAT]" },
+  {
+    pattern: /\b(?:ghp_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{36,})\b/g,
+    label: "github-pat",
+    replacement: "[GITHUB_PAT]",
+  },
   {
     pattern: /\bghs_[A-Za-z0-9]{36,}\b/g,
     label: "github-server-token",
@@ -205,18 +209,20 @@ const CREDENTIAL_PATTERNS: Array<{ pattern: RegExp; label: string; replacement: 
     replacement: "[SLACK_TOKEN]",
   },
   {
-    pattern: /\bxoxp-[0-9]+-[0-9]+-[A-Za-z0-9]+/g,
+    // The secret is the last of four parts, so the match must run past every dash
+    pattern: /\bxoxp-[0-9]+-[0-9]+-[A-Za-z0-9-]+/g,
     label: "slack-user-token",
     replacement: "[SLACK_TOKEN]",
   },
   { pattern: /\bAKIA[0-9A-Z]{16}\b/g, label: "aws-access-key", replacement: "[AWS_KEY]" },
   {
-    pattern: /\bAIza[A-Za-z0-9_-]{35}\b/g,
+    // The key can end in a dash, which has no word boundary before a space or the end of the text
+    pattern: /\bAIza[A-Za-z0-9_-]{35}(?:\b|(?!\w))/g,
     label: "google-api-key",
     replacement: "[GOOGLE_KEY]",
   },
   {
-    pattern: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/g,
+    pattern: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?:\b|(?!\w))/g,
     label: "sendgrid-key",
     replacement: "[SENDGRID_KEY]",
   },
@@ -282,6 +288,12 @@ export class SecurityScanner {
   scan(input: string, paneId?: string): ScanResult {
     const flags: SecurityFlag[] = [];
     let redacted = input;
+    // Keys first, as in redact(): a phone match inside a key would leave the rest of the key in the text
+    if (this.config.autoRedact && this.config.credentialLeak) {
+      for (const { pattern, replacement } of CREDENTIAL_PATTERNS) {
+        redacted = redacted.replace(new RegExp(pattern.source, pattern.flags), replacement);
+      }
+    }
 
     if (this.config.promptInjection) {
       for (const { pattern, label } of PROMPT_INJECTION_PATTERNS) {
@@ -347,7 +359,7 @@ export class SecurityScanner {
     }
 
     if (this.config.credentialLeak) {
-      for (const { pattern, label, replacement } of CREDENTIAL_PATTERNS) {
+      for (const { pattern, label } of CREDENTIAL_PATTERNS) {
         const p = new RegExp(pattern.source, pattern.flags);
         if (p.test(input)) {
           flags.push({
@@ -357,9 +369,6 @@ export class SecurityScanner {
             timestamp: Date.now(),
             paneId,
           });
-          if (this.config.autoRedact) {
-            redacted = redacted.replace(new RegExp(pattern.source, pattern.flags), replacement);
-          }
         }
       }
     }

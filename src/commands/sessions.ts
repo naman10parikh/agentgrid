@@ -156,7 +156,8 @@ export function cmdRestore(name?: string, opts?: { noStart?: boolean }): void {
     setPaneOption(target, "@pane_status", "");
 
     if (p.directory) {
-      sendKeys(target, `cd ${p.directory}`, true);
+      // Quoted: a folder name can hold spaces, and the pane's shell reads this line.
+      sendKeys(target, `cd '${p.directory.replace(/'/g, "'\\''")}'`, true);
     }
 
     if (!opts?.noStart && p.command && p.command !== "shell") {

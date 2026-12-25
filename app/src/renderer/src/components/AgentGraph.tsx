@@ -548,6 +548,41 @@ export function AgentGraph({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nodes, edges, width, height, topology, interactive]);
 
+  // Tokens and last activity live in the main process: read them for the node under the mouse
+  const hoveredId = tooltip?.node.id;
+  const [live, setLive] = useState<{ paneId: string; tokens: number; latency: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!hoveredId) return;
+    let cancelled = false;
+    Promise.all([
+      window.api?.terminal?.getStats?.(hoveredId),
+      window.api?.cost?.getPane?.(hoveredId),
+    ])
+      .then(([stat, cost]) => {
+        if (cancelled) return;
+        // An exited pane has no stats: drop the old ones, so the box says unknown
+        setLive(
+          stat && cost
+            ? {
+                paneId: hoveredId,
+                tokens: cost.tokens,
+                latency: Date.now() - stat.lastDataAt,
+              }
+            : null,
+        );
+      })
+      .catch(() => {
+        /* IPC unavailable */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hoveredId]);
+  const hoverStats = live && live.paneId === hoveredId ? live : null;
+  const hasStats = hoverStats !== null || (hoveredId !== undefined && stats.has(hoveredId));
+
   return (
     <div style={{ position: "relative", display: "inline-block" }} className={className}>
       <svg
@@ -600,8 +635,14 @@ export function AgentGraph({
             </div>
             {tooltip.node.model && <div>Model: {tooltip.node.model}</div>}
             {tooltip.node.effort && <div>Effort: {tooltip.node.effort}</div>}
-            <div>Tokens: {tooltip.node.tokens.toLocaleString()}</div>
-            <div>Last active: {formatLatency(tooltip.node.latency)}</div>
+            <div>
+              Tokens:{" "}
+              {hasStats ? (hoverStats?.tokens ?? tooltip.node.tokens).toLocaleString() : "unknown"}
+            </div>
+            <div>
+              Last active:{" "}
+              {hasStats ? formatLatency(hoverStats?.latency ?? tooltip.node.latency) : "unknown"}
+            </div>
           </div>
         </div>
       )}

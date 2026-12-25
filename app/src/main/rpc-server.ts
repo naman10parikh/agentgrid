@@ -4,7 +4,7 @@
  * CLI tools connect to ~/.agentgrid/ipc.sock to control the app.
  */
 
-import { createServer, type Server, type Socket } from "net";
+import { createConnection, createServer, type Server, type Socket } from "net";
 import { existsSync, unlinkSync, writeFileSync, mkdirSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
@@ -32,6 +32,8 @@ type RpcHandler = (params: Record<string, unknown>) => unknown | Promise<unknown
 
 export class RpcServer extends EventEmitter {
   private server: Server | null = null;
+  // True while this instance holds the socket, so stop() never removes another instance's
+  private ownsSocket = false;
   private connections = new Set<Socket>();
   private methods = new Map<string, { handler: RpcHandler; description: string }>();
 
@@ -46,16 +48,6 @@ export class RpcServer extends EventEmitter {
    * Start the JSON-RPC server on Unix socket.
    */
   start(): void {
-    // Clean up stale socket
-    if (existsSync(SOCKET_PATH)) {
-      try {
-        unlinkSync(SOCKET_PATH);
-      } catch {
-        // In use — another instance running
-        return;
-      }
-    }
-
     mkdirSync(SOCKET_DIR, { recursive: true });
 
     // Built-in methods
@@ -69,8 +61,10 @@ export class RpcServer extends EventEmitter {
 
     this.register("ping", "Health check", () => ({ pong: true }));
 
-    this.server = createServer((socket) => {
+    const server = createServer((socket) => {
       this.connections.add(socket);
+      // Holds back a character that is split over two chunks until the rest arrives
+      socket.setEncoding("utf8");
       let buffer = "";
 
       socket.on("data", (chunk) => {
@@ -95,14 +89,42 @@ export class RpcServer extends EventEmitter {
       });
     });
 
-    this.server.listen(SOCKET_PATH, () => {
-      // Write breadcrumb for CLI discovery
-      writeFileSync(SOCKET_BREADCRUMB, SOCKET_PATH);
-      this.emit("started", SOCKET_PATH);
+    this.server = server;
+
+    server.on("error", (err) => {
+      this.emit("error", err);
     });
 
-    this.server.on("error", (err) => {
-      this.emit("error", err);
+    const listen = () => {
+      server.listen(SOCKET_PATH, () => {
+        this.ownsSocket = true;
+        // Write breadcrumb for CLI discovery
+        writeFileSync(SOCKET_BREADCRUMB, SOCKET_PATH);
+        this.emit("started", SOCKET_PATH);
+      });
+    };
+
+    if (!existsSync(SOCKET_PATH)) {
+      listen();
+      return;
+    }
+
+    // Deleting a live socket succeeds too, so ask first whether another instance answers on it
+    const probe = createConnection(SOCKET_PATH);
+    probe.on("connect", () => {
+      // In use — another instance running
+      probe.destroy();
+      if (this.server === server) this.server = null;
+    });
+    probe.on("error", () => {
+      if (this.server !== server) return; // Stopped while asking
+      // Nobody answers: clean up the stale socket
+      try {
+        if (existsSync(SOCKET_PATH)) unlinkSync(SOCKET_PATH);
+      } catch {
+        return;
+      }
+      listen();
     });
   }
 
@@ -119,6 +141,9 @@ export class RpcServer extends EventEmitter {
       this.server.close();
       this.server = null;
     }
+
+    if (!this.ownsSocket) return;
+    this.ownsSocket = false;
 
     // Clean up socket and breadcrumb
     try {

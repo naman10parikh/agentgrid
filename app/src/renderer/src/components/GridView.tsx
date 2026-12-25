@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { TerminalPane } from "./TerminalPane";
 import { ErrorBoundary } from "./ErrorBoundary";
-import type { GridLayout } from "../types";
+import type { CliTool, GridLayout } from "../types";
 
 interface GridViewProps {
   grid: GridLayout;
@@ -13,8 +13,10 @@ interface GridViewProps {
   onPaneClose: (paneId: string) => void;
   onPaneRename: (paneId: string, label: string) => void;
   onPaneSwap?: (paneIdA: string, paneIdB: string) => void;
+  onPaneAgentChange?: (paneId: string, agent: CliTool) => void;
   onPaneModelChange?: (paneId: string, model: string) => void;
   onPaneEffortChange?: (paneId: string, effort: string) => void;
+  onPaneCwdChange?: (paneId: string, cwd: string) => void;
   onPaneSplit?: (paneId: string, direction: "horizontal" | "vertical") => void;
   onEqualizeHandled?: () => void;
 }
@@ -28,8 +30,10 @@ export function GridView({
   onPaneClose,
   onPaneRename,
   onPaneSwap,
+  onPaneAgentChange,
   onPaneModelChange,
   onPaneEffortChange,
+  onPaneCwdChange,
   onPaneSplit,
   equalize,
   onEqualizeHandled,
@@ -240,8 +244,10 @@ export function GridView({
                 onZoom={() => onPaneZoom?.(pane.id)}
                 onClose={() => onPaneClose(pane.id)}
                 onRename={(label) => onPaneRename(pane.id, label)}
+                onAgentChange={(agent) => onPaneAgentChange?.(pane.id, agent)}
                 onModelChange={(model) => onPaneModelChange?.(pane.id, model)}
                 onEffortChange={(effort) => onPaneEffortChange?.(pane.id, effort)}
+                onCwdChange={(cwd) => onPaneCwdChange?.(pane.id, cwd)}
                 draggable
                 onDragStart={() => handlePaneDragStart(pane.id)}
                 onDragOver={() => handlePaneDragOver(pane.id)}
@@ -259,12 +265,15 @@ export function GridView({
               key={`col-handle-${i}`}
               onMouseDown={(e) => handleResizeStart("col", i, e)}
               style={{
+                // Placed by grid line: the rows can be taller than the visible box.
+                // Name the end line too: without it the area runs to the container's edge
                 position: "absolute",
+                gridRow: "1 / -1",
+                gridColumn: `${i + 1} / ${i + 2}`,
                 top: 0,
                 bottom: 0,
-                left: `${(colSizes.slice(0, i + 1).reduce((a, b) => a + b, 0) / colSizes.reduce((a, b) => a + b, 0)) * 100}%`,
+                right: -3,
                 width: 6,
-                transform: "translateX(-3px)",
                 cursor: "col-resize",
                 zIndex: 10,
               }}
@@ -278,12 +287,14 @@ export function GridView({
               key={`row-handle-${i}`}
               onMouseDown={(e) => handleResizeStart("row", i, e)}
               style={{
+                // Placed by grid line: a pane's minimum height can make its row larger than its share
                 position: "absolute",
+                gridRow: `${i + 1} / ${i + 2}`,
+                gridColumn: "1 / -1",
                 left: 0,
                 right: 0,
-                top: `${(rowSizes.slice(0, i + 1).reduce((a, b) => a + b, 0) / rowSizes.reduce((a, b) => a + b, 0)) * 100}%`,
+                bottom: -3,
                 height: 6,
-                transform: "translateY(-3px)",
                 cursor: "row-resize",
                 zIndex: 10,
               }}
@@ -360,6 +371,8 @@ export function GridView({
               role="menuitem"
               tabIndex={0}
               onClick={() => {
+                // The pane that fills the screen must be the focused one: Cmd+W closes the focused pane
+                onPaneFocus(contextMenu.paneId);
                 onPaneZoom(contextMenu.paneId);
                 setContextMenu(null);
               }}

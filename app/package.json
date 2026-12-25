@@ -33,6 +33,12 @@
       "node_modules/**/*",
       "!node_modules/.cache"
     ],
+    "extraResources": [
+      {
+        "from": "../presets",
+        "to": "presets"
+      }
+    ],
     "asarUnpack": [
       "node_modules/**/*.node",
       "node_modules/node-pty/build/**/*"
