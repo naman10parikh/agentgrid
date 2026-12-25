@@ -49,7 +49,7 @@ export async function runInSandbox(
   const start = Date.now();
   // Loaded here, not at the top of the file: the e2b SDK needs a recent Node (it requires an ESM-only
   // dependency), and every other agentgrid command must keep working on Node 18 without it.
-  const { Sandbox } = await import("e2b");
+  const { Sandbox, CommandExitError } = await import("e2b");
   // Boot a fresh Firecracker microVM. `base` is E2B's maintained default image.
   const sandbox = await Sandbox.create(opts?.template ?? "base", {
     apiKey,
@@ -59,7 +59,13 @@ export async function runInSandbox(
   const bootMs = Date.now() - start;
 
   try {
-    const result = await sandbox.commands.run(command, { timeoutMs: 30_000 });
+    // The SDK throws on a non-zero exit. That error carries the output and the exit code, so it is a result here.
+    const result = await sandbox.commands
+      .run(command, { timeoutMs: 30_000 })
+      .catch((err: unknown) => {
+        if (err instanceof CommandExitError) return err;
+        throw err;
+      });
     const out: SandboxRunResult = {
       sandboxId: sandbox.sandboxId,
       stdout: result.stdout,

@@ -243,6 +243,9 @@ export function TerminalPane({
       }
     });
 
+    // A font change refits the grid without resizing the container, so pass every new size on
+    term.onResize(({ cols, rows }) => window.api?.terminal?.resize?.(pane.id, cols, rows));
+
     // Show mock prompt on init
     if (!hasPty) {
       term.write(`\x1b[1;35mAgentGrid\x1b[0m \x1b[90m(mock terminal — no PTY)\x1b[0m\r\n`);
@@ -261,6 +264,13 @@ export function TerminalPane({
     };
 
     const unsubscribe = hasPty ? window.api.terminal.onData(writeToTerm) : null;
+
+    // Fit before the replay: its cursor positions were made for the pane's real size, not 80 by 24
+    try {
+      fitAddon.fit();
+    } catch {
+      // Container not visible yet
+    }
 
     // Replay any buffered startup data for THIS pane (B04 fix — per-pane buffer)
     if (hasPty && window.api.terminal.replayBuffer) {
@@ -335,7 +345,8 @@ export function TerminalPane({
     if (isFocused && terminalRef.current && !showSearch) {
       terminalRef.current.focus();
     }
-  }, [isFocused, showSearch]);
+    // isZoomed: a pane hidden by a zoom cannot take the keyboard until the zoom ends
+  }, [isFocused, showSearch, isZoomed]);
 
   // Keyboard shortcuts: Cmd+F search, Cmd+K clear scrollback
   useEffect(() => {
@@ -721,10 +732,12 @@ export function TerminalPane({
           const files = Array.from(e.dataTransfer.files);
           for (const file of files) {
             // Send file path to the terminal
-            const filePath = (file as unknown as { path: string }).path;
-            if (filePath) {
-              window.api?.terminal?.write(pane.id, filePath + " ");
-            }
+            const filePath = window.api?.terminal?.getPathForFile?.(file);
+            // A control character in a file name, such as a line break, would act as a key press
+            if (!filePath || /\p{Cc}/u.test(filePath)) continue;
+            // Escape what the shell would read as syntax, spaces included
+            const escaped = filePath.replace(/[ !"#$&'()*;<>?[\\\]^`{|}~]/g, "\\$&");
+            window.api?.terminal?.write(pane.id, escaped + " ");
           }
         }}
       >

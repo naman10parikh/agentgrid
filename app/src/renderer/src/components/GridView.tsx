@@ -35,8 +35,7 @@ export function GridView({
   onEqualizeHandled,
 }: GridViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const isZoomed = !!zoomedPaneId;
-  const visiblePanes = isZoomed ? grid.panes.filter((p) => p.id === zoomedPaneId) : grid.panes;
+  const isZoomed = grid.panes.some((p) => p.id === zoomedPaneId); // false once that pane is closed
 
   const [colSizes, setColSizes] = useState<number[]>(() => Array(grid.cols).fill(1) as number[]);
   const [rowSizes, setRowSizes] = useState<number[]>(() => Array(grid.rows).fill(1) as number[]);
@@ -198,12 +197,18 @@ export function GridView({
           backgroundColor: "var(--grid-border)",
         }}
       >
-        {visiblePanes.map((pane) => (
+        {grid.panes.map((pane) => (
           <div
             key={pane.id}
             style={
               isZoomed
-                ? { overflow: "hidden" }
+                ? {
+                    // Hide the other panes, never unmount them: an unmount disposes the terminal
+                    gridRow: 1,
+                    gridColumn: 1,
+                    overflow: "hidden",
+                    visibility: pane.id === zoomedPaneId ? "visible" : "hidden",
+                  }
                 : {
                     gridRow: `${pane.row + 1} / span ${pane.rowSpan}`,
                     gridColumn: `${pane.col + 1} / span ${pane.colSpan}`,

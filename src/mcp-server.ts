@@ -251,14 +251,14 @@ function runAgentgrid(args: string[]): string {
     return result.trim();
   } catch (err: unknown) {
     const error = err as { stderr?: string; message?: string };
-    return `ERROR: ${error.stderr || error.message || "Unknown error"}`;
+    throw new Error(`ERROR: ${error.stderr || error.message || "Unknown error"}`);
   }
 }
 
 function handleToolCall(
   name: string,
   args: Record<string, unknown>,
-): { content: Array<{ type: string; text: string }> } {
+): { content: Array<{ type: string; text: string }>; isError?: boolean } {
   let result: string;
 
   switch (name) {
@@ -306,7 +306,8 @@ function handleToolCall(
     case "pane_send": {
       const pane = args["pane"] as string;
       const msg = args["message"] as string;
-      result = runAgentgrid(["send", pane, msg]);
+      // After "--", a message that starts with a dash is text, not an option.
+      result = runAgentgrid(["send", "--", pane, msg]);
       break;
     }
 
@@ -326,8 +327,10 @@ function handleToolCall(
           encoding: "utf-8",
         });
         result = `Renamed pane ${pane} to "${newName}"`;
-      } catch {
-        result = runAgentgrid(["name", newName]);
+      } catch (err: unknown) {
+        // Never fall back to "agentgrid name": it renames the current pane, not the one asked for.
+        const error = err as { stderr?: string; message?: string };
+        result = `ERROR: ${error.stderr || error.message || "Unknown error"}`;
       }
       break;
     }
@@ -353,8 +356,11 @@ function handleToolCall(
     }
 
     case "session_save": {
-      const sessionName = args["name"] as string | undefined;
-      result = runAgentgrid(sessionName ? ["save", sessionName] : ["save"]);
+      // With no name the script saves over "default" each time, so make a new name here. The script prints it back.
+      const sessionName =
+        (args["name"] as string | undefined) ||
+        `session-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      result = runAgentgrid(["save", sessionName]);
       break;
     }
 
@@ -393,7 +399,12 @@ function handleToolCall(
       };
   }
 
-  return { content: [{ type: "text", text: result }] };
+  // A pane's own screen can start with "ERROR: " too; a failed read throws in runAgentgrid instead.
+  const failed = name !== "pane_read" && result.startsWith("ERROR: ");
+  return {
+    content: [{ type: "text", text: result }],
+    ...(failed ? { isError: true } : {}),
+  };
 }
 
 // ─── MCP stdio transport ───
@@ -457,7 +468,13 @@ function handleRequest(request: McpRequest): McpResponse | null {
         name: string;
         arguments?: Record<string, unknown>;
       };
-      const toolResult = handleToolCall(params.name, params.arguments ?? {});
+      let toolResult: ReturnType<typeof handleToolCall>;
+      try {
+        toolResult = handleToolCall(params.name, params.arguments ?? {});
+      } catch (err: unknown) {
+        const text = err instanceof Error ? err.message : String(err);
+        toolResult = { content: [{ type: "text", text }], isError: true };
+      }
       return {
         jsonrpc: "2.0",
         id: request.id,

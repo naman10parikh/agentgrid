@@ -34,7 +34,9 @@ export function CouncilPanel({ isOpen, onClose, grid }: CouncilPanelProps) {
   const [history, setHistory] = useState<CouncilSession[]>([]);
   const [tab, setTab] = useState<"active" | "history">("active");
   const [topic, setTopic] = useState("");
-  const [selectedPanes, setSelectedPanes] = useState<string[]>([]);
+  const [pickedPanes, setSelectedPanes] = useState<string[]>([]);
+  // A picked pane can close before the council starts; count and send only live panes
+  const selectedPanes = pickedPanes.filter((id) => grid?.panes.some((p) => p.id === id));
   const [mode, setMode] = useState<"parallel" | "debate">("parallel");
 
   // Listen for council updates
@@ -72,7 +74,9 @@ export function CouncilPanel({ isOpen, onClose, grid }: CouncilPanelProps) {
     if (!topic.trim() || selectedPanes.length < 2) return;
     const session = await window.api?.council?.start?.(topic, selectedPanes, mode);
     if (session) {
-      setActiveSession(session as CouncilSession);
+      const started = session as CouncilSession;
+      setActiveSession(started);
+      setSessions((prev) => [...prev.filter((s) => s.id !== started.id), started]);
       setTopic("");
       setSelectedPanes([]);
     }
@@ -88,7 +92,14 @@ export function CouncilPanel({ isOpen, onClose, grid }: CouncilPanelProps) {
 
   const triggerDevilsAdvocate = useCallback(async () => {
     if (!activeSession) return;
-    await window.api?.council?.devilsAdvocate?.(activeSession.id);
+    const sessionId = activeSession.id;
+    const advocate = await window.api?.council?.devilsAdvocate?.(sessionId);
+    if (!advocate) return;
+    // No council:updated event follows, so record the advocate here to retire the button
+    const withAdvocate = (s: CouncilSession): CouncilSession =>
+      s.id === sessionId ? { ...s, devilsAdvocateId: advocate.paneId } : s;
+    setActiveSession((prev) => (prev ? withAdvocate(prev) : prev));
+    setSessions((prev) => prev.map(withAdvocate));
   }, [activeSession]);
 
   const getSummary = useCallback(async () => {
@@ -221,8 +232,8 @@ export function CouncilPanel({ isOpen, onClose, grid }: CouncilPanelProps) {
         <div style={{ flex: 1, overflow: "auto", padding: 16 }}>
           {tab === "active" && (
             <>
-              {/* Session switcher — show when multiple active sessions exist */}
-              {sessions.length > 1 && (
+              {/* Session switcher — show when there is a session other than the open one */}
+              {sessions.some((s) => s.id !== activeSession?.id) && (
                 <div
                   style={{
                     display: "flex",

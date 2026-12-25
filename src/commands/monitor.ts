@@ -4,6 +4,7 @@ import {
   listPanes,
   normalizeAgentName,
   capturePaneOutput,
+  resolvePane,
 } from "../lib/tmux.js";
 import { SESSION_NAME } from "../lib/constants.js";
 
@@ -68,7 +69,18 @@ export function cmdLogs(pane: string, opts?: { lines?: number }): void {
     process.exit(1);
   }
 
-  const output = capturePaneOutput(pane);
+  let paneId: string;
+  try {
+    paneId = resolvePane(pane);
+  } catch (err) {
+    console.error(
+      chalk.red("[agentgrid]") +
+        ` ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exit(1);
+  }
+
+  const output = capturePaneOutput(paneId);
   if (!output.trim()) {
     console.log(chalk.dim(`(pane ${pane} has no output)`));
     return;

@@ -116,8 +116,17 @@ export class GridManager {
   addPane(agent: CliTool, cwd: string): PaneConfig | null {
     if (!this.grid) return null;
     this.pushHistory();
-    const col = this.grid.panes.length % this.grid.cols;
-    const row = Math.floor(this.grid.panes.length / this.grid.cols);
+    // First free cell: after a removal, the pane count can point at a cell still in use
+    const { panes, cols } = this.grid;
+    let row = 0;
+    let col = 0;
+    while (panes.some((p) => p.row === row && p.col === col)) {
+      col++;
+      if (col >= cols) {
+        col = 0;
+        row++;
+      }
+    }
     const pane: PaneConfig = {
       id: randomUUID().slice(0, 8),
       label: `Agent ${this.grid.panes.length + 1}`,
@@ -215,8 +224,11 @@ export class GridManager {
     cwd: string,
   ): GridLayout | null {
     if (!this.grid) return null;
-    const maxDepth = this.grid.maxDepth ?? 3;
-    const currentDepth = this.grid.depth ?? 0;
+    // The parent pane may itself sit in a sub-grid: count depth from the grid that holds it
+    const parentGrid =
+      this.grid.subGrids?.find((g) => g.panes.some((p) => p.id === parentPaneId)) ?? this.grid;
+    const maxDepth = parentGrid.maxDepth ?? 3;
+    const currentDepth = parentGrid.depth ?? 0;
     if (currentDepth >= maxDepth) return null;
 
     const subGrid: GridLayout = {
@@ -226,7 +238,7 @@ export class GridManager {
       depth: currentDepth + 1,
       maxDepth,
       parentGridId: parentPaneId,
-      companyId: `${this.grid.companyId ?? "root"}-${parentPaneId}`,
+      companyId: `${parentGrid.companyId ?? "root"}-${parentPaneId}`,
     };
 
     for (let r = 0; r < rows; r++) {

@@ -73,6 +73,11 @@ export function cmdInstall(agent: string): void {
   console.log(
     chalk.magenta("[agentgrid]") + ` Installing ${chalk.bold(agent)}...`,
   );
-  installAgent(agent);
+  if (!installAgent(agent)) {
+    console.error(
+      chalk.red("[agentgrid]") + ` Could not install ${chalk.bold(agent)}. Run it yourself: ${cmd}`,
+    );
+    process.exit(1);
+  }
   console.log(chalk.magenta("[agentgrid]") + ` ${chalk.green("✓ " + agent)}`);
 }

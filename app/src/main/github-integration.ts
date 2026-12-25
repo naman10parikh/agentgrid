@@ -78,25 +78,14 @@ export class GitHubIntegration {
       });
       execFileSync("git", ["push", "-u", "origin", opts.branch], { cwd: opts.cwd, stdio: "pipe" });
 
-      const result = execFileSync(
+      // gh pr create has no --json flag: on success it prints the new PR's URL
+      const url = execFileSync(
         "gh",
-        [
-          "pr",
-          "create",
-          "--title",
-          opts.title,
-          "--body",
-          opts.body,
-          "--base",
-          base,
-          "--json",
-          "url,number",
-        ],
+        ["pr", "create", "--title", opts.title, "--body", opts.body, "--base", base],
         { cwd: opts.cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-      );
+      ).trim();
 
-      const parsed = JSON.parse(result);
-      return { url: parsed.url, number: parsed.number, title: opts.title };
+      return { url, number: Number(url.split("/").pop()), title: opts.title };
     } catch {
       return null;
     }
@@ -141,12 +130,14 @@ export class GitHubIntegration {
     if (!this.ghAvailable) return null;
 
     try {
-      const labelFlags = opts.labels?.map((l) => `--label "${l}"`).join(" ") ?? "";
-      const result = execSync(
-        `gh issue create --title "${opts.title.replace(/"/g, '\\"')}" --body "${opts.body.replace(/"/g, '\\"')}" ${labelFlags} --json url,number`,
+      const labelFlags = opts.labels?.flatMap((l) => ["--label", l]) ?? [];
+      // No shell: the text comes from agents. gh prints the new issue's URL (it has no --json here)
+      const url = execFileSync(
+        "gh",
+        ["issue", "create", "--title", opts.title, "--body", opts.body, ...labelFlags],
         { cwd: opts.cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-      );
-      return JSON.parse(result);
+      ).trim();
+      return { url, number: Number(url.split("/").pop()) };
     } catch {
       return null;
     }

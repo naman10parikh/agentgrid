@@ -472,6 +472,11 @@ const BUILT_IN: PersonaDefinition[] = [
   },
 ];
 
+// The id becomes a file name, so one that holds a path could write outside the personas folder.
+function isSafeId(id: string): boolean {
+  return !/[\\/\0]/.test(id);
+}
+
 // ─── Registry Class ───
 
 export class PersonaRegistry {
@@ -515,6 +520,7 @@ export class PersonaRegistry {
 
   /** Register a custom persona */
   register(persona: Omit<PersonaDefinition, "builtIn">): PersonaDefinition {
+    if (!isSafeId(persona.id)) throw new Error("A persona id cannot contain a slash");
     const full: PersonaDefinition = { ...persona, builtIn: false };
     this.personas.set(full.id, full);
     this.saveCustomPersona(full);
@@ -543,7 +549,7 @@ export class PersonaRegistry {
       if (!Array.isArray(parsed)) return 0;
       let count = 0;
       for (const p of parsed) {
-        if (!p.id || !p.name || !p.systemPrompt) continue;
+        if (!p.id || !p.name || !p.systemPrompt || !isSafeId(p.id)) continue;
         // Don't overwrite built-in IDs
         const existing = this.personas.get(p.id);
         if (existing?.builtIn) continue;
@@ -578,7 +584,7 @@ export class PersonaRegistry {
         try {
           const raw = readFileSync(join(this.customDir, file), "utf-8");
           const persona = JSON.parse(raw) as PersonaDefinition;
-          if (persona.id && persona.name) {
+          if (persona.id && persona.name && isSafeId(persona.id)) {
             persona.builtIn = false;
             persona.defaultModel = normalizeModel(persona.defaultModel) ?? "";
             this.personas.set(persona.id, persona);

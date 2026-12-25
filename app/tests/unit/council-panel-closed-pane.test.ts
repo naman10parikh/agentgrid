@@ -1,0 +1,100 @@
+import { describe, it, expect, afterEach, vi } from "vitest";
+
+// The runner has no DOM, so keep hook state by hand and call the component as a function.
+const hooks = vi.hoisted(() => ({ state: [] as unknown[], cursor: 0 }));
+
+vi.mock("react", () => ({
+  useState: (initial: unknown) => {
+    const i = hooks.cursor++;
+    if (!(i in hooks.state)) hooks.state[i] = initial;
+    const set = (next: unknown) => {
+      hooks.state[i] = typeof next === "function" ? next(hooks.state[i]) : next;
+    };
+    return [hooks.state[i], set];
+  },
+  useEffect: () => {},
+  useCallback: (fn: unknown) => fn,
+}));
+
+vi.mock("lucide-react", () => ({
+  Scale: "svg",
+  Skull: "svg",
+  ClipboardList: "svg",
+  Check: "svg",
+  X: "svg",
+  Minus: "svg",
+  Zap: "svg",
+  MessageCircle: "svg",
+}));
+
+import { CouncilPanel } from "../../src/renderer/src/components/CouncilPanel";
+import type { GridLayout } from "../../src/shared/types";
+
+type Node = { type: unknown; props: Record<string, any> };
+
+function nodes(tree: unknown): Node[] {
+  if (Array.isArray(tree)) return tree.flatMap(nodes);
+  if (!tree || typeof tree !== "object") return [];
+  const node = tree as Node;
+  return [node, ...nodes(node.props?.children)];
+}
+
+function text(tree: unknown): string {
+  if (Array.isArray(tree)) return tree.map(text).join("");
+  if (typeof tree === "string" || typeof tree === "number") return String(tree);
+  if (!tree || typeof tree !== "object") return "";
+  return text((tree as Node).props?.children);
+}
+
+function gridOf(...ids: number[]): GridLayout {
+  return {
+    rows: 1,
+    cols: 3,
+    panes: ids.map((n) => ({
+      id: `p${n}`,
+      label: `Agent ${n}`,
+      status: "idle" as const,
+      agent: "claude" as const,
+      cwd: "/tmp",
+      row: 0,
+      col: n - 1,
+      rowSpan: 1,
+      colSpan: 1,
+    })),
+  };
+}
+
+function render(grid: GridLayout): Node[] {
+  hooks.cursor = 0;
+  return nodes(CouncilPanel({ isOpen: true, onClose: () => {}, grid }));
+}
+
+function click(grid: GridLayout, label: string): void {
+  const button = render(grid).find((n) => n.type === "button" && text(n).includes(label));
+  if (!button) throw new Error(`No button "${label}"`);
+  button.props.onClick();
+}
+
+describe("CouncilPanel member selection", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("leaves out a picked pane that was closed before the start", () => {
+    const start = vi.fn(async () => null);
+    vi.stubGlobal("window", { api: { council: { start } } });
+
+    const before = gridOf(1, 2, 3);
+    render(before)
+      .find((n) => n.type === "input")!
+      .props.onChange({ target: { value: "Ship it?" } });
+    click(before, "Agent 1");
+    click(before, "Agent 2");
+
+    const after = gridOf(2, 3);
+    click(after, "Agent 3");
+    click(after, "Start Council");
+
+    expect(start).toHaveBeenCalledWith("Ship it?", ["p2", "p3"], "parallel");
+  });
+});

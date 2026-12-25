@@ -25,6 +25,20 @@ import type {
 } from "./types";
 import { TOPOLOGY_DEFAULTS } from "./types";
 
+/** First free cell on screen. A tab reorder moves panes here only, so the main process's cell can be in use */
+function firstFreeCell(panes: GridLayout["panes"], cols: number): { row: number; col: number } {
+  let row = 0;
+  let col = 0;
+  while (panes.some((p) => p.row === row && p.col === col)) {
+    col++;
+    if (col >= cols) {
+      col = 0;
+      row++;
+    }
+  }
+  return { row, col };
+}
+
 export function App() {
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null); // null = loading
   const [grid, setGrid] = useState<GridLayout | null>(null);
@@ -191,12 +205,28 @@ export function App() {
     }
   }, []);
 
+  const handleRestoreSession = useCallback(async () => {
+    if (!window.api?.session) return;
+    setIsCreating(true);
+    try {
+      const restored = await window.api.session.restore();
+      if (restored?.panes?.length > 0) {
+        setGrid(restored);
+        setFocusedPaneId(restored.panes[0].id);
+      }
+    } catch (err) {
+      console.error("[AgentGrid] handleRestoreSession failed:", err);
+    } finally {
+      setIsCreating(false);
+    }
+  }, []);
+
   const handleBroadcast = useCallback(
     (message: string) => {
       if (!grid) return;
       // Use atomic IPC broadcast if available, fallback to per-pane loop
       if (window.api?.pane?.broadcast) {
-        window.api.pane.broadcast(message + "\n");
+        window.api.pane.broadcast(message); // the main process adds the line end
       } else {
         for (const pane of grid.panes) {
           window.api?.terminal?.write(pane.id, message + "\n");
@@ -240,8 +270,9 @@ export function App() {
     }
     setGrid((prev) => {
       if (!prev) return prev;
-      const newRows = Math.max(prev.rows, newPane.row + 1);
-      return { ...prev, rows: newRows, panes: [...prev.panes, newPane] };
+      const pane = { ...newPane, ...firstFreeCell(prev.panes, prev.cols) };
+      const newRows = Math.max(prev.rows, pane.row + 1);
+      return { ...prev, rows: newRows, panes: [...prev.panes, pane] };
     });
     setFocusedPaneId(newPane.id);
   }, [grid]);
@@ -367,6 +398,7 @@ export function App() {
       let newPane;
       try {
         newPane = await window.api?.pane?.add(source.agent, cwd);
+        if (newPane) newPane = { ...newPane, ...firstFreeCell(grid.panes, grid.cols) };
       } catch {
         /* fallback */
       }
@@ -389,9 +421,12 @@ export function App() {
 
       setGrid((prev) => {
         if (!prev) return prev;
-        // Shift existing panes to make room
+        // Shift existing panes to make room, only when the cell is in use
         const panes = prev.panes.map((p) => ({ ...p }));
-        if (direction === "vertical") {
+        const taken = panes.some((p) => p.row === newPane.row && p.col === newPane.col);
+        if (!taken) {
+          // Free cell: nothing has to move
+        } else if (direction === "vertical") {
           // Shift panes to the right of insert point
           for (const p of panes) {
             if (p.row === newPane.row && p.col >= newPane.col && p.id !== paneId) {
@@ -504,12 +539,15 @@ export function App() {
         shortcut: "⌘S",
         action: () => window.api?.session?.save(),
       },
-      {
+    ];
+    // Restoring starts the saved panes afresh, so it is offered only when no grid is open
+    if (!grid) {
+      cmds.push({
         id: "restore",
         label: "Restore Session",
-        action: () => window.api?.grid?.restore(),
-      },
-    ];
+        action: handleRestoreSession,
+      });
+    }
     cmds.push({
       id: "toggle-view",
       label: "Toggle Grid/Dashboard View",
@@ -536,7 +574,8 @@ export function App() {
           label: "Save as Preset",
           action: async () => {
             // Use auto-generated name instead of prompt() (broken in Electron)
-            const name = `preset-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}`;
+            // To the millisecond, as in PresetBrowser: a preset of the same name is overwritten
+            const name = `preset-${new Date().toISOString().slice(0, 23).replace(/[T:.]/g, "-")}`;
             window.api?.preset?.save(name);
           },
         },
@@ -549,7 +588,7 @@ export function App() {
       );
     }
     return cmds;
-  }, [grid, handleCreateGrid, handleBroadcast]);
+  }, [grid, handleCreateGrid, handleBroadcast, handleRestoreSession]);
 
   if (!grid) {
     return (

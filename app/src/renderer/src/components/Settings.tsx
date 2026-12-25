@@ -57,7 +57,7 @@ const CLI_TOOLS = [
   { value: "goose", label: "Goose" },
   { value: "hermes", label: "Hermes" },
   { value: "cline", label: "Cline" },
-  { value: "shell", label: "Shell (no agent)" },
+  { value: "custom", label: "Shell (no agent)" }, // "custom" is the CliTool that launches no agent
 ];
 
 const EFFORT_LEVELS = [
@@ -66,6 +66,11 @@ const EFFORT_LEVELS = [
   { value: "high", label: "High", desc: "Thorough analysis" },
   { value: "max", label: "Max", desc: "Full compute budget" },
 ];
+
+/** Read a saved default agent. Older versions saved the plain shell as "shell", which is no CliTool. */
+function readAgent(agent: unknown): string | undefined {
+  return agent === "shell" ? "custom" : (agent as string | undefined);
+}
 
 // ─── Component ───
 
@@ -89,7 +94,7 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
         if (!stored) return;
         setSettings((prev) => ({
           ...prev,
-          defaultAgent: (stored.defaultAgent as string) ?? prev.defaultAgent,
+          defaultAgent: readAgent(stored.defaultAgent) ?? prev.defaultAgent,
           defaultModel: normalizeModel(stored.defaultModel as string) ?? prev.defaultModel,
           defaultEffort: (stored.defaultEffort as string) ?? prev.defaultEffort,
           theme: (stored.theme as "dark" | "light") ?? prev.theme,
@@ -821,6 +826,8 @@ function CostBudgetSection({
   update: <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => void;
 }) {
   const budgetPresets = [1, 5, 10, 25, 50];
+  // What is being typed. Only a budget inside the limits is saved; leaving the box shows the saved one
+  const [draft, setDraft] = useState<string | null>(null);
 
   return (
     <div className="space-y-4">
@@ -837,8 +844,13 @@ function CostBudgetSection({
             min={0.1}
             max={1000}
             step={0.5}
-            value={settings.costBudgetUsd}
-            onChange={(e) => update("costBudgetUsd", parseFloat(e.target.value) || 5)}
+            value={draft ?? settings.costBudgetUsd}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              const usd = parseFloat(e.target.value);
+              if (usd >= 0.1 && usd <= 1000) update("costBudgetUsd", usd);
+            }}
+            onBlur={() => setDraft(null)}
             className="w-24 rounded border border-grid-border bg-grid-bg px-2 py-1 font-mono text-[11px] text-grid-fg"
           />
           <span className="text-[10px] text-grid-fg-dim">USD per session</span>
@@ -982,7 +994,7 @@ async function loadSettings(): Promise<AppSettings> {
     if (stored) {
       return {
         ...DEFAULT_SETTINGS,
-        defaultAgent: (stored.defaultAgent as string) ?? DEFAULT_SETTINGS.defaultAgent,
+        defaultAgent: readAgent(stored.defaultAgent) ?? DEFAULT_SETTINGS.defaultAgent,
         defaultModel:
           normalizeModel(stored.defaultModel as string) ?? DEFAULT_SETTINGS.defaultModel,
         defaultEffort: (stored.defaultEffort as string) ?? DEFAULT_SETTINGS.defaultEffort,

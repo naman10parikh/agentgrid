@@ -177,7 +177,11 @@ const COMMAND_INJECTION_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
 ];
 
 const CREDENTIAL_PATTERNS: Array<{ pattern: RegExp; label: string; replacement: string }> = [
-  { pattern: /\bsk-[A-Za-z0-9]{20,}\b/g, label: "openai-key", replacement: "[OPENAI_KEY]" },
+  {
+    pattern: /\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})\b/g,
+    label: "openai-key",
+    replacement: "[OPENAI_KEY]",
+  },
   {
     pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g,
     label: "anthropic-key",
@@ -237,7 +241,9 @@ const CREDENTIAL_PATTERNS: Array<{ pattern: RegExp; label: string; replacement: 
     replacement: "[JWT]",
   },
   {
-    pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/g,
+    // Takes the key body too, up to the END line, or to the end of the text if the key is cut off
+    pattern:
+      /-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----|$)/g,
     label: "private-key",
     replacement: "[PRIVATE_KEY]",
   },
@@ -359,9 +365,11 @@ export class SecurityScanner {
     }
 
     // Log and store flags
+    // Redact the whole input before cutting it, so a key cut in half is still caught
+    const logText = flags.length > 0 ? this.redact(input).slice(0, 120) : "";
     for (const flag of flags) {
       this.flags.push(flag);
-      this.writeLog(flag);
+      this.writeLog(flag, logText);
     }
 
     return {
@@ -374,10 +382,11 @@ export class SecurityScanner {
   /** Redact sensitive data from text */
   redact(input: string): string {
     let result = input;
-    for (const { pattern, replacement } of PII_PATTERNS) {
+    // Keys first: a phone match inside a key would break it up and leave the rest in the text
+    for (const { pattern, replacement } of CREDENTIAL_PATTERNS) {
       result = result.replace(new RegExp(pattern.source, pattern.flags), replacement);
     }
-    for (const { pattern, replacement } of CREDENTIAL_PATTERNS) {
+    for (const { pattern, replacement } of PII_PATTERNS) {
       result = result.replace(new RegExp(pattern.source, pattern.flags), replacement);
     }
     return result;
@@ -431,8 +440,8 @@ export class SecurityScanner {
   }
 
   /** Write a security flag to the log file */
-  private writeLog(flag: SecurityFlag): void {
-    const line = `[${new Date(flag.timestamp).toISOString()}] ${flag.category} | ${flag.pattern} | pane=${flag.paneId ?? "n/a"} | ${flag.input.slice(0, 120).replace(/\n/g, "\\n")}\n`;
+  private writeLog(flag: SecurityFlag, text: string): void {
+    const line = `[${new Date(flag.timestamp).toISOString()}] ${flag.category} | ${flag.pattern} | pane=${flag.paneId ?? "n/a"} | ${text.replace(/\n/g, "\\n")}\n`;
     try {
       appendFileSync(this.logPath, line);
     } catch {

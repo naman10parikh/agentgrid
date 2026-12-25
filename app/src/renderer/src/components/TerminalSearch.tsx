@@ -26,12 +26,9 @@ export function TerminalSearch({ searchAddon, terminal, onClose }: TerminalSearc
   // Run search when query changes
   useEffect(() => {
     if (searchAddon && query) {
-      searchAddon.findNext(query, {
-        decorations: {
-          activeMatchColorOverviewRuler: "#8b5cf6",
-          matchOverviewRuler: "#6b665c",
-        },
-      });
+      // No `decorations` here: they need xterm's allowProposedApi, which the panes do not set,
+      // so the first match would throw and crash the pane. The match is still selected.
+      searchAddon.findNext(query);
     }
   }, [query, searchAddon]);
 

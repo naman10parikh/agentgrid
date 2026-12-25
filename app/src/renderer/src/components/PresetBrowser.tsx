@@ -227,7 +227,8 @@ export function PresetBrowser({ onLoad }: PresetBrowserProps) {
   }, []);
 
   const handleSave = useCallback(() => {
-    const name = `preset-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}`;
+    // To the millisecond: main overwrites a preset of the same name, so two saves must not share one
+    const name = `preset-${new Date().toISOString().slice(0, 23).replace(/[T:.]/g, "-")}`;
     window.api?.preset?.save(name);
     loadAllPresets();
   }, [loadAllPresets]);

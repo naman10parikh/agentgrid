@@ -103,7 +103,7 @@ export function CEOLogPanel() {
               agentAction?: string;
             }>,
           ) => {
-            if (Array.isArray(existing) && existing.length)
+            if (Array.isArray(existing))
               setEntries(existing.map((e) => ({ ...e, level: e.level as LogLevel })));
           },
         )

@@ -68,6 +68,12 @@ const CATEGORY_LABELS: Record<string, string> = {
   custom: "Custom",
 };
 
+/** An id that never matches a built-in persona's and is safe as a file name. */
+export function customPersonaId(name: string): string {
+  const slug = name.trim().toLowerCase().replace(/\s+/g, "-");
+  return `custom-${slug.replace(/[/\\]/g, (c) => encodeURIComponent(c))}`;
+}
+
 export function PaneSettings({
   agent,
   model,
@@ -206,7 +212,7 @@ export function PaneSettings({
             <button
               onClick={() => {
                 if (!customName.trim() || !customPrompt.trim()) return;
-                const id = customName.toLowerCase().replace(/\s+/g, "-");
+                const id = customPersonaId(customName);
                 window.api?.persona
                   ?.register({
                     id,

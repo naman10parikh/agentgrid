@@ -2,7 +2,7 @@
  * Preload — Expose type-safe IPC API to renderer via contextBridge
  */
 
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { IPC } from "../shared/types";
 import type { CliTool, GridLayout, PaneStatus, ToolConfig } from "../shared/types";
 
@@ -52,7 +52,17 @@ const api = {
   // Buffer terminal data PER-PANE before renderer subscribes.
   // Each pane gets its own buffer so panes 2-4 don't miss startup output (B04 fix).
   terminal: (() => {
-    const paneBuffers = new Map<string, Array<{ paneId: string; data: string }>>();
+    // The recent output stays after the first replay: the dashboard, graph and zoom views unmount panes,
+    // and a pane that mounts again starts with an empty terminal.
+    const MAX_BUFFER_CHARS = 500_000;
+    const paneBuffers = new Map<string, { chunks: string[]; size: number }>();
+    // Questions tmux asks the terminal. The first replay must answer them; a later one must not, since the
+    // answers would reach the pane as typed text.
+    const withoutQueries = (data: string): string =>
+      data.replace(
+        /\x1b\[[>=]?\d*c|\x1b\[>\d*q|\x1b\[\??\d+n|\x1b\[\??\d+\$p|\x1b\[1[468]t|\x1b\](?:4;\d+|1[0-2]);\?(?:\x07|\x1b\\)/g,
+        "",
+      );
     const subscribedPanes = new Set<string>();
     const subscribers: Set<(data: { paneId: string; data: string }) => void> = new Set();
 
@@ -63,14 +73,19 @@ const api = {
         if (subscribers.size > 0) {
           for (const sub of subscribers) sub(payload);
         }
-        // Also buffer for panes that haven't subscribed yet
-        if (!subscribedPanes.has(payload.paneId)) {
-          let buf = paneBuffers.get(payload.paneId);
-          if (!buf) {
-            buf = [];
-            paneBuffers.set(payload.paneId, buf);
-          }
-          buf.push(payload);
+        // Also buffer for the pane's next mount, dropping the oldest output past the limit
+        let buf = paneBuffers.get(payload.paneId);
+        if (!buf) {
+          buf = { chunks: [], size: 0 };
+          paneBuffers.set(payload.paneId, buf);
+        }
+        const data = subscribedPanes.has(payload.paneId)
+          ? withoutQueries(payload.data)
+          : payload.data;
+        buf.chunks.push(data);
+        buf.size += data.length;
+        while (buf.size > MAX_BUFFER_CHARS && buf.chunks.length > 1) {
+          buf.size -= buf.chunks.shift()!.length;
         }
       },
     );
@@ -85,6 +100,8 @@ const api = {
       kill: (paneId: string) => ipcRenderer.invoke(IPC.TERMINAL_KILL, { paneId }),
       injectFile: (paneId: string, filePath: string) =>
         ipcRenderer.invoke(IPC.TERMINAL_INJECT_FILE, { paneId, filePath }),
+      // Electron 32 removed File.path; only the preload can ask for a dropped file's path
+      getPathForFile: (file: File) => webUtils.getPathForFile(file),
       autoApprove: () => ipcRenderer.invoke(IPC.TERMINAL_AUTO_APPROVE),
       getStats: (paneId: string) => ipcRenderer.invoke(IPC.TERMINAL_STATS, { paneId }),
       getAllStats: () => ipcRenderer.invoke(IPC.TERMINAL_STATS_ALL),
@@ -129,10 +146,10 @@ const api = {
       ) => {
         subscribedPanes.add(paneId);
         const buf = paneBuffers.get(paneId);
-        if (buf && buf.length > 0) {
-          for (const item of buf) callback(item);
-          paneBuffers.delete(paneId);
-        }
+        if (!buf) return;
+        for (const data of buf.chunks) callback({ paneId, data });
+        buf.chunks = buf.chunks.map(withoutQueries);
+        buf.size = buf.chunks.reduce((total, data) => total + data.length, 0);
       },
     };
   })(),

@@ -204,8 +204,13 @@ if [ -d "$CLAUDE_DIR" ] || command -v claude &>/dev/null; then
 import json, os
 path = os.path.expanduser("~/.claude/settings.json")
 try:
-    with open(path) as f: s = json.load(f)
-except: s = {}
+    with open(path) as f: raw = f.read()
+    s = json.loads(raw) if raw.strip() else {}
+except FileNotFoundError: s = {}
+except ValueError as e:
+    # Never write over settings we cannot read: they hold the person's own permissions and hooks.
+    print(f"  Hooks NOT installed: {path} is not valid JSON ({e}). Fix it, then run install.sh again.")
+    raise SystemExit(0)
 h = s.setdefault("hooks", {})
 ps = "$PANE_STATUS"
 def has(lst):

@@ -75,7 +75,7 @@ export function ControlBar({
           data-broadcast-input
           value={broadcastText}
           onChange={(e) => setBroadcastText(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleSend()}
+          onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && handleSend()}
           placeholder="Broadcast to all panes..."
           className="w-full rounded border border-grid-border bg-grid-bg py-1 pl-3 pr-20 font-mono text-xs text-grid-fg-primary outline-none focus:border-grid-accent/50"
         />

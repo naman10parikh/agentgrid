@@ -35,6 +35,31 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 
+describe("MCP failed calls", () => {
+  it("marks a failed command as an error, but not a pane whose screen says ERROR", () => {
+    vi.mocked(execFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("Command failed"), { stderr: "No pane matches" });
+    });
+    expect(callTool("pane_send", { pane: "%99", message: "hello" })).toContain("ERROR: No pane matches");
+    expect(JSON.parse(written[0] ?? "{}").result.isError).toBe(true);
+
+    vi.mocked(execFileSync).mockReturnValueOnce("ERROR: the build broke");
+    callTool("pane_read", { pane: "%1" });
+    expect(JSON.parse(written[0] ?? "{}").result.isError).toBeUndefined();
+  });
+});
+
+describe("MCP session_save", () => {
+  it("makes a name when none is given, so an unnamed save does not replace the last one", () => {
+    vi.mocked(execFileSync).mockClear();
+    callTool("session_save", {});
+    callTool("session_save", { name: "my-team" });
+    const calls = vi.mocked(execFileSync).mock.calls.map((c) => c[1]);
+    expect(calls[0]).toEqual(["save", expect.stringMatching(/^session-[\dTZ-]+$/)]);
+    expect(calls[1]).toEqual(["save", "my-team"]);
+  });
+});
+
 describe("MCP grid_create", () => {
   beforeEach(() => {
     vi.mocked(execFileSync).mockClear();
@@ -63,6 +88,25 @@ describe("MCP grid_create", () => {
   it("says so when model is given for an agent other than claude", () => {
     expect(callTool("grid_create", { size: "1x1", agent: "codex", model: "opus" })).toContain("only with claude");
     expect(execFileSync).not.toHaveBeenCalled();
+  });
+});
+
+describe("MCP pane_rename", () => {
+  it("reports a pane it cannot find and renames no other pane", () => {
+    vi.mocked(execFileSync).mockClear();
+    vi.mocked(execFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("Command failed"), { stderr: "can't find pane: Builder 1" });
+    });
+    expect(callTool("pane_rename", { pane: "Builder 1", name: "Tests" })).toContain("ERROR: can't find pane");
+    expect(execFileSync).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MCP pane_send", () => {
+  it("passes a message that starts with a dash as text, not as an option", () => {
+    vi.mocked(execFileSync).mockClear();
+    callTool("pane_send", { pane: "%3", message: "- fix it" });
+    expect(vi.mocked(execFileSync).mock.calls[0]?.[1]).toEqual(["send", "--", "%3", "- fix it"]);
   });
 });
 
