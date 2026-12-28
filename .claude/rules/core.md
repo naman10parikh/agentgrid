@@ -12,7 +12,7 @@ These load in every chat in this repository. CLAUDE.md says what the repository 
 
 ## Done
 
-Done means you used the result the way its user gets it and looked at the screen or output. Report what is verified, what is blocked and on whom, and what you did not check. Only the maintainer can waive this, by saying "bypass QA" or "ship without testing".
+Done means you used the result the way its user gets it and looked at the screen or output. Report what is verified, what is blocked and on whom, and what you did not check. End every commit message with one line that says how you tried the change: `Verified: <what you ran> -> <what it showed>`, or `Verified: none, <why>`. Only the maintainer can waive this, by saying "bypass QA" or "ship without testing".
 
 ## Never
 
