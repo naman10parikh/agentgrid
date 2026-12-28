@@ -271,6 +271,30 @@ describe("RpcServer", () => {
     });
   });
 
+  describe("lines that are no request", () => {
+    it("answers null, 12 and [] with -32600 and id null, a notification not at all, and goes on", async () => {
+      const started = new Promise<string>((resolve) => server.once("started", resolve));
+      server.start();
+      const client = createConnection(await started);
+      const answers = await new Promise<Array<{ id: unknown; error?: { code: number } }>>((resolve, reject) => {
+        let data = "";
+        client.on("data", (chunk) => {
+          data += chunk.toString();
+          const lines = data.trim().split("\n").map((line) => JSON.parse(line));
+          if (lines.some((answer) => answer.id === 7)) resolve(lines);
+        });
+        client.on("error", reject);
+        client.write('null\n12\n[]\n{"jsonrpc":"2.0","method":"ping"}\n{"jsonrpc":"2.0","id":7,"method":"ping"}\n');
+      }).finally(() => client.end());
+      expect(answers.map(({ id, error }) => [id, error?.code])).toEqual([
+        [null, -32600],
+        [null, -32600],
+        [null, -32600],
+        [7, undefined],
+      ]);
+    });
+  });
+
   describe("async handlers", () => {
     it("supports async method handlers", () => {
       return new Promise<void>((resolve, reject) => {

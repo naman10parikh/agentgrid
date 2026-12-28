@@ -27,13 +27,24 @@ interface McpRequest {
 
 interface McpResponse {
   jsonrpc: "2.0";
-  id: number | string;
+  /** Null when the line was no request, so there is no id to answer under */
+  id: number | string | null;
   result?: unknown;
   error?: { code: number; message: string };
 }
 
+interface Tool {
+  name: string;
+  description: string;
+  inputSchema: {
+    type: "object";
+    properties: Record<string, { type: string; description: string; default?: unknown }>;
+    required?: string[];
+  };
+}
+
 // Tool definitions
-const TOOLS = [
+const TOOLS: Tool[] = [
   {
     name: "grid_create",
     description:
@@ -239,6 +250,20 @@ const TOOLS = [
   },
 ];
 
+// Without this check a missing message is typed into the pane as the word "undefined", and an object as
+// "[object Object]".
+function argumentError(tool: Tool, args: Record<string, unknown>): string | null {
+  for (const [name, { type }] of Object.entries(tool.inputSchema.properties)) {
+    const value = args[name] ?? null;
+    if (value === null) {
+      if (tool.inputSchema.required?.includes(name)) return `${name} is missing`;
+    } else if (type === "string" && typeof value !== "string" && typeof value !== "number") {
+      return `${name} must be text`;
+    }
+  }
+  return null;
+}
+
 // Arguments go to the CLI as an array (execFileSync, no shell), so text from a tool call
 // (a message, a pane name, a file path) can never be run as a shell command on the host.
 function runAgentgrid(args: string[]): string {
@@ -411,6 +436,7 @@ function handleToolCall(
     default:
       return {
         content: [{ type: "text", text: `Unknown tool: ${name}` }],
+        isError: true,
       };
   }
 
@@ -438,19 +464,29 @@ process.stdin.on("data", (chunk: string) => {
     const trimmed = line.trim();
     if (!trimmed) continue;
 
-    try {
-      const request: McpRequest = JSON.parse(trimmed);
-      const response = handleRequest(request);
-      if (response) {
-        process.stdout.write(JSON.stringify(response) + "\n");
-      }
-    } catch {
-      // Skip malformed messages
+    const response = answerLine(trimmed);
+    if (response) {
+      process.stdout.write(JSON.stringify(response) + "\n");
     }
   }
 });
 
-function handleRequest(request: McpRequest): McpResponse | null {
+/** The answer to one line from the client, or null for a notification: it has no id and gets no answer. */
+function answerLine(line: string): McpResponse | null {
+  let message: Partial<McpRequest> | null;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } };
+  }
+  const { id, method, params } = message ?? {};
+  if (typeof method !== "string" || !["string", "number", "undefined"].includes(typeof id)) {
+    return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } };
+  }
+  return id === undefined ? null : handleRequest({ jsonrpc: "2.0", id, method, params });
+}
+
+function handleRequest(request: McpRequest): McpResponse {
   switch (request.method) {
     case "initialize":
       return {
@@ -468,9 +504,6 @@ function handleRequest(request: McpRequest): McpResponse | null {
         },
       };
 
-    case "notifications/initialized":
-      return null; // No response needed for notifications
-
     case "tools/list":
       return {
         jsonrpc: "2.0",
@@ -479,13 +512,24 @@ function handleRequest(request: McpRequest): McpResponse | null {
       };
 
     case "tools/call": {
-      const params = request.params as {
-        name: string;
-        arguments?: Record<string, unknown>;
-      };
+      const params = request.params as
+        | { name?: unknown; arguments?: Record<string, unknown> }
+        | null
+        | undefined;
+      const tool = TOOLS.find((t) => t.name === params?.name);
+      if (!tool) {
+        return {
+          jsonrpc: "2.0",
+          id: request.id,
+          error: { code: -32602, message: `Unknown tool: ${JSON.stringify(params?.name)}` },
+        };
+      }
+      const args = params?.arguments ?? {};
       let toolResult: ReturnType<typeof handleToolCall>;
       try {
-        toolResult = handleToolCall(params.name, params.arguments ?? {});
+        const problem = argumentError(tool, args);
+        if (problem) throw new Error(`ERROR: ${problem}`);
+        toolResult = handleToolCall(tool.name, args);
       } catch (err: unknown) {
         const text = err instanceof Error ? err.message : String(err);
         toolResult = { content: [{ type: "text", text }], isError: true };

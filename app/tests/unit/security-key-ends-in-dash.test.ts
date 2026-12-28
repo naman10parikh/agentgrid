@@ -22,6 +22,7 @@ describe("SecurityScanner keys that end in a dash", () => {
   it.each([
     ["AIza" + "a".repeat(34) + "-", "[GOOGLE_KEY]"],
     [["SG", "a".repeat(22), "b".repeat(42) + "-"].join("."), "[SENDGRID_KEY]"],
+    ["glpat-" + "a".repeat(19) + "-", "[GITLAB_PAT]"],
   ])("flags and redacts %s", (key, replacement) => {
     const scanner = new SecurityScanner();
     expect(scanner.scan(`key ${key} end`).safe).toBe(false);

@@ -176,6 +176,10 @@ const COMMAND_INJECTION_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\bnc\s+-[elp]/i, label: "netcat-listener" },
 ];
 
+// A key can stand right after an escape: \n in JSON, %3D in a link, a color code in terminal output. The escape ends in
+// a letter or a digit, so \b finds no edge between it and the key
+const KEY_START = String.raw`(?:\b|(?<=\\(?:[bfnrt]|u[0-9A-Fa-f]{4})|%[0-9A-Fa-f]{2}|\x1b\[[0-9;]*[A-Za-z]))`;
+
 const CREDENTIAL_PATTERNS: Array<{ pattern: RegExp; label: string; replacement: string }> = [
   {
     pattern: /\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})\b/g,
@@ -242,7 +246,8 @@ const CREDENTIAL_PATTERNS: Array<{ pattern: RegExp; label: string; replacement: 
     replacement: "[STRIPE_KEY]",
   },
   {
-    pattern: /\bey[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/g,
+    // The shortest header, {"alg":"HS256"}, is ey and 18 characters. A payload can be shorter
+    pattern: /\bey[A-Za-z0-9_-]{18,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{20,}\b/g,
     label: "jwt-token",
     replacement: "[JWT]",
   },
@@ -254,7 +259,8 @@ const CREDENTIAL_PATTERNS: Array<{ pattern: RegExp; label: string; replacement: 
     replacement: "[PRIVATE_KEY]",
   },
   {
-    pattern: /\bglpat-[A-Za-z0-9_-]{20,}\b/g,
+    // No \b at the end: the key can end in a dash
+    pattern: /\bglpat-[A-Za-z0-9_-]{20,}/g,
     label: "gitlab-pat",
     replacement: "[GITLAB_PAT]",
   },
@@ -268,7 +274,13 @@ const CREDENTIAL_PATTERNS: Array<{ pattern: RegExp; label: string; replacement: 
     label: "vercel-token",
     replacement: "[VERCEL_TOKEN]",
   },
-];
+].map((key) => ({
+  ...key,
+  pattern: new RegExp(
+    key.pattern.source.replace(/^\\b/, () => KEY_START),
+    key.pattern.flags,
+  ),
+}));
 
 // ─── Security Scanner ───
 

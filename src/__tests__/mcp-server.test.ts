@@ -49,6 +49,49 @@ describe("MCP failed calls", () => {
   });
 });
 
+describe("MCP lines", () => {
+  it("gives each request one answer, a line that is no request an error with id null, and a notification nothing", () => {
+    vi.mocked(execFileSync).mockClear();
+    written.length = 0;
+    const message = "a" + String.fromCharCode(0x2028, 0x2029) + "b";
+    const lines = [
+      null,
+      12,
+      [],
+      { jsonrpc: "2.0", id: 1, method: "tools/call" },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "toString" } },
+      { jsonrpc: "2.0", id: 3, method: "toString" },
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "pane_send", arguments: { pane: "%1", message } } },
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 4 } },
+      { jsonrpc: "2.0", id: 5, method: "tools/list" },
+    ];
+    onData("not JSON\n" + lines.map((line) => JSON.stringify(line) + "\n").join(""));
+    expect(written.map((answer) => JSON.parse(answer)).map(({ id, error }) => [id, error?.code])).toEqual([
+      [null, -32700],
+      [null, -32600],
+      [null, -32600],
+      [null, -32600],
+      [1, -32602],
+      [2, -32602],
+      [3, -32601],
+      [4, undefined],
+      [5, undefined],
+    ]);
+    expect(vi.mocked(execFileSync).mock.calls.map((c) => c[1])).toEqual([["send", "--", "%1", message]]);
+  });
+});
+
+describe("MCP arguments", () => {
+  it("runs nothing when a needed one is missing or is not text, so no pane is sent the word undefined", () => {
+    vi.mocked(execFileSync).mockClear();
+    expect(callTool("pane_send", { pane: "%1" })).toBe("ERROR: message is missing");
+    expect(callTool("grid_broadcast", { text: "run the tests" })).toBe("ERROR: message is missing");
+    expect(callTool("grid_broadcast", { message: { text: "run the tests" } })).toBe("ERROR: message must be text");
+    expect(JSON.parse(written[0] ?? "{}").result.isError).toBe(true);
+    expect(execFileSync).not.toHaveBeenCalled();
+  });
+});
+
 describe("MCP session_save", () => {
   it("makes a name when none is given, so an unnamed save does not replace the last one", () => {
     vi.mocked(execFileSync).mockClear();
