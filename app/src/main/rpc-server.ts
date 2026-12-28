@@ -16,14 +16,16 @@ const SOCKET_BREADCRUMB = join(SOCKET_DIR, "socket-path");
 
 interface RpcRequest {
   jsonrpc: "2.0";
-  id: number | string;
+  /** Absent in a notification, which gets no answer */
+  id?: number | string;
   method: string;
   params?: Record<string, unknown>;
 }
 
 interface RpcResponse {
   jsonrpc: "2.0";
-  id: number | string;
+  /** Null when the line was no request: 0 can be the id of a real one */
+  id?: number | string | null;
   result?: unknown;
   error?: { code: number; message: string };
 }
@@ -159,23 +161,23 @@ export class RpcServer extends EventEmitter {
   }
 
   private async handleMessage(socket: Socket, message: string): Promise<void> {
-    let request: RpcRequest;
+    let request: RpcRequest | null;
 
     try {
-      request = JSON.parse(message) as RpcRequest;
+      request = JSON.parse(message) as RpcRequest | null;
     } catch {
       this.sendResponse(socket, {
         jsonrpc: "2.0",
-        id: 0,
+        id: null,
         error: { code: -32700, message: "Parse error" },
       });
       return;
     }
 
-    if (!request.method || request.jsonrpc !== "2.0") {
+    if (!request?.method || request.jsonrpc !== "2.0") {
       this.sendResponse(socket, {
         jsonrpc: "2.0",
-        id: request.id ?? 0,
+        id: request?.id ?? null,
         error: { code: -32600, message: "Invalid request" },
       });
       return;
@@ -211,6 +213,7 @@ export class RpcServer extends EventEmitter {
   }
 
   private sendResponse(socket: Socket, response: RpcResponse): void {
+    if (response.id === undefined) return;
     try {
       socket.write(JSON.stringify(response) + "\n");
     } catch {

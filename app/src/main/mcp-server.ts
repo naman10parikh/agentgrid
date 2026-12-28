@@ -42,6 +42,8 @@ function rpcCall(method: string, params: Record<string, unknown> = {}): Promise<
 
     const socket: Socket = createConnection(socketPath);
     const id = ++rpcIdCounter;
+    // Holds back a character that is split over two chunks until the rest arrives
+    socket.setEncoding("utf8");
     let buffer = "";
 
     socket.on("connect", () => {
