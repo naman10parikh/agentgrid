@@ -166,6 +166,19 @@ ensure_inside_tmux() {
     fi
 }
 
+# The window this command runs in. Without -t, tmux takes the window the person is looking at, which can hold other
+# agents. Prints nothing when that pane is gone, so a caller must stop on an empty answer.
+own_window() { tmux display-message -p -t "${TMUX_PANE:-}" '#{window_id}' 2>/dev/null || true; }
+
+# Sets REPLY to a JSON string that holds the text. No quotes around the patterns: bash 3.2 would keep them.
+json_string() {
+    local LC_ALL=C  # byte by byte: in UTF-8, macOS counts the joiner inside an emoji as a control character
+    REPLY=$1
+    REPLY=${REPLY//\\/\\\\}
+    REPLY=${REPLY//\"/\\\"}
+    REPLY="\"${REPLY//[[:cntrl:]]/ }\""
+}
+
 # ─── Run log: an append-only JSONL trail of state-changing commands ───
 # The same file the TypeScript commands write (logs/runs.jsonl beside this script, or $AGENTGRID_RUN_LOG).
 # Best effort by design: a log write must never break a grid operation.
@@ -618,13 +631,16 @@ print()
 cmd_save() {
     ensure_inside_tmux
     local name="${1:-default}"
+    local w=$(own_window)
+    [ -z "$w" ] && { err "Nothing saved: could not tell which window this command runs in"; return 1; }
     mkdir -p "$SESSIONS_DIR"
     python3 << PYEOF
 import json, subprocess, re, os, glob
 
-# Capture: index, label, command, directory, status, AND pane PID
-result = subprocess.run(["tmux", "list-panes", "-F",
-    "#{pane_index}|#{@pane_label}|#{pane_current_command}|#{pane_current_path}|#{@pane_status}|#{pane_pid}"],
+# Capture: index, label, command, directory, status, pane PID AND pane id. A label or a folder may hold "|".
+SEP = "|:|"
+result = subprocess.run(["tmux", "list-panes", "-t", "$w", "-F", SEP.join(["#{pane_index}", "#{@pane_label}",
+    "#{pane_current_command}", "#{pane_current_path}", "#{@pane_status}", "#{pane_pid}", "#{pane_id}"])],
     capture_output=True, text=True)
 
 # Build process tree (parent → children) + full command lines
@@ -757,8 +773,8 @@ def get_gemini_session(cwd):
 panes = []
 for line in result.stdout.strip().split('\n'):
     if not line: continue
-    parts = line.split('|')
-    if len(parts) >= 6:
+    parts = line.split(SEP)
+    if len(parts) >= 7:
         idx = int(parts[0])
         pane_pid = int(parts[5])
         tmux_cmd = parts[2]
@@ -787,7 +803,7 @@ for line in result.stdout.strip().split('\n'):
         })
 
         # Capture pane buffer for reference
-        buf = subprocess.run(["tmux", "capture-pane", "-p", "-t", f":.{idx}"],
+        buf = subprocess.run(["tmux", "capture-pane", "-p", "-t", parts[6]],
             capture_output=True, text=True)
         if buf.stdout.strip():
             buf_file = os.path.join("$SESSIONS_DIR", f"$name-pane-{idx}.txt")
@@ -1069,10 +1085,7 @@ _draw_dashboard_table() {
     echo -e "  ${DIM}├─────┼──────────────────┼──────────────────┼────────────┤${NC}"
 
     while IFS= read -r line; do
-        local idx=$(echo "$line" | cut -d'|' -f1)
-        local label=$(echo "$line" | cut -d'|' -f2)
-        local raw_cmd=$(echo "$line" | cut -d'|' -f3)
-        local status=$(echo "$line" | cut -d'|' -f4)
+        local idx raw_cmd status label="${line#*|*|*|}"; IFS='|' read -r idx raw_cmd status _ <<< "$line"
         [ -z "$label" ] && label="Pane $idx"
         local cmd=$(normalize_agent_name "${raw_cmd:-—}")
 
@@ -1086,7 +1099,7 @@ _draw_dashboard_table() {
 
         printf "  ${DIM}│${NC} %-3s ${DIM}│${NC} %-16s ${DIM}│${NC} %-16s ${DIM}│${NC} %b${DIM}│${NC}\n" \
             "$idx" "${label:0:16}" "${cmd:0:16}" "$sd"
-    done < <(tmux list-panes -F '#{pane_index}|#{@pane_label}|#{pane_current_command}|#{@pane_status}' 2>/dev/null)
+    done < <(tmux list-panes -F '#{pane_index}|#{pane_current_command}|#{@pane_status}|#{@pane_label}' 2>/dev/null)
 
     echo -e "  ${DIM}└─────┴──────────────────┴──────────────────┴────────────┘${NC}"
     echo ""
@@ -1157,19 +1170,27 @@ cmd_add() {
 }
 
 # ─── Utility ───
-cmd_name() { ensure_inside_tmux; [ -z "${1:-}" ] && { err "Usage: agentgrid name <name>"; return 1; }; tmux set-option -p @pane_label "$1"; log "Named: ${BOLD}${1}${NC}"; }
+cmd_name() { ensure_inside_tmux; [ -z "${1:-}" ] && { err "Usage: agentgrid name <name>"; return 1; }; tmux set-option -p -t "${TMUX_PANE:-}" @pane_label "$1"; log "Named: ${BOLD}${1}${NC}"; }
 cmd_broadcast() {
     ensure_inside_tmux
-    [ -z "${1:-}" ] && { err "Usage: agentgrid broadcast <text>"; return 1; }
-    local w=$(tmux display-message -p '#{window_id}') t="$*" c=0
-    local panes=$(tmux list-panes -t "$w" -F '#{pane_id}' 2>/dev/null)
+    local w=$(own_window) t="$*" c=0 panes="" missed="" p mode
+    # With no text, only the Enter would reach the panes, and it could accept whatever an agent is asking.
+    [ -z "${t//[[:space:]]/}" ] && { err "Usage: agentgrid broadcast <text>"; return 1; }
+    [ -n "$w" ] && panes=$(tmux list-panes -t "$w" -F '#{pane_id} #{pane_in_mode}' 2>/dev/null)
     [ -z "$panes" ] && { err "No panes found in current window"; return 1; }
     # tmux reads a last ";" as the end of its command unless it is escaped.
     case "$t" in *";") t="${t%;}\\;" ;; esac
-    # "--": text that starts with a dash is not a flag. Count only the panes that took it.
-    for p in $panes; do if tmux send-keys -t "$p" -- "$t" Enter 2>/dev/null; then c=$((c+1)); fi; done
-    [ "$c" -eq 0 ] && { err "tmux refused the message in every pane"; ag_record_run broadcast error "0 panes" "$(date +%s)"; return 1; }
+    # -l: "Escape" is a word here, not a key. "--": text that starts with a dash is not a flag.
+    # In copy mode (someone is scrolling the pane) tmux takes typed keys as scroll commands, so skip that pane.
+    # Count only the panes that took the text.
+    while read -r p mode; do
+        if [ "${mode:-0}" = 0 ] && tmux send-keys -t "$p" -l -- "$t" \; send-keys -t "$p" Enter 2>/dev/null </dev/null
+        then c=$((c+1)); else missed="${missed} ${p}"; fi
+    done <<< "$panes"
+    [ "$c" -eq 0 ] && { err "Nothing sent: every pane refused the text or is in tmux copy mode (press q there)"; ag_record_run broadcast error "0 panes" "$(date +%s)"; return 1; }
     log "Broadcast to ${BOLD}${c}${NC} panes"
+    # On stdout, because the MCP server passes on only that.
+    [ -n "$missed" ] && log "${YELLOW}Not sent to:${missed}${NC} (in tmux copy mode, or refused). Press q there, then use: agentgrid send"
     ag_record_run broadcast ok "${c} panes" "$(date +%s)"
 }
 cmd_equalize() { ensure_inside_tmux; tmux select-layout tiled; log "Equalized"; }
@@ -1284,7 +1305,14 @@ cmd_detach() {
         log "Not in tmux — nothing to detach from"
     fi
 }
-cmd_kill_grid() { ensure_inside_tmux; local c=$(tmux list-panes | wc -l | tr -d ' '); while [ $(tmux list-panes | wc -l | tr -d ' ') -gt 1 ]; do tmux kill-pane -t ":.$(tmux list-panes -F '#{pane_index}' | tail -1)"; done; log "Cleared (was ${c} panes)"; ag_record_run kill ok "was ${c} panes" "$(date +%s)"; }
+cmd_kill_grid() {
+    ensure_inside_tmux
+    local w=$(own_window)
+    [ -z "$w" ] && { err "Nothing cleared: could not tell which window this command runs in"; return 1; }
+    local c=$(tmux list-panes -t "$w" | wc -l | tr -d ' ')
+    while [ $(tmux list-panes -t "$w" | wc -l | tr -d ' ') -gt 1 ]; do tmux kill-pane -t "$(tmux list-panes -t "$w" -F '#{pane_id}' | tail -1)"; done
+    log "Cleared (was ${c} panes)"; ag_record_run kill ok "was ${c} panes" "$(date +%s)"
+}
 
 cmd_status() {
     local json_mode=false
@@ -1306,13 +1334,15 @@ cmd_status() {
         local first=true
         echo -n '{"panes":['
         while IFS= read -r line; do
-            local ref=$(echo "$line" | cut -d'|' -f1) st=$(echo "$line" | cut -d'|' -f2) lb=$(echo "$line" | cut -d'|' -f3) cmd=$(echo "$line" | cut -d'|' -f4)
+            # The label comes last, because it may hold "|" itself.
+            local ref st cmd lb="${line#*|*|*|}"; IFS='|' read -r ref st cmd _ <<< "$line"
             [ -z "$st" ] && st="idle"
             [ -z "$lb" ] && lb="(unnamed)"
             $first || echo -n ','
             first=false
-            echo -n "{\"ref\":\"$ref\",\"status\":\"$st\",\"label\":\"$lb\",\"command\":\"$cmd\"}"
-        done < <(tmux list-panes -a -F '#{session_name}:#{window_index}.#{pane_index}|#{@pane_status}|#{@pane_label}|#{pane_current_command}' 2>/dev/null)
+            echo -n '{"ref":'; json_string "$ref"; printf '%s,"status":' "$REPLY"; json_string "$st"
+            printf '%s,"label":' "$REPLY"; json_string "$lb"; printf '%s,"command":' "$REPLY"; json_string "$cmd"; printf '%s}' "$REPLY"
+        done < <(tmux list-panes -a -F '#{session_name}:#{window_index}.#{pane_index}|#{@pane_status}|#{pane_current_command}|#{@pane_label}' 2>/dev/null)
         echo ']}'
         return
     fi
@@ -1320,7 +1350,7 @@ cmd_status() {
     echo -e "\n${BOLD}⚡ agentgrid status${NC}\n"
     local cd=0 cw=0 cr=0 ci=0
     while IFS= read -r line; do
-        local ref=$(echo "$line" | cut -d'|' -f1) st=$(echo "$line" | cut -d'|' -f2) lb=$(echo "$line" | cut -d'|' -f3)
+        local ref st lb="${line#*|*|}"; IFS='|' read -r ref st _ <<< "$line"
         [ -z "$lb" ] && lb="(unnamed)"
         case "$st" in
             done)        echo -e "  ${GREEN}✅ DONE${NC}     $lb ${DIM}[$ref]${NC}"; cd=$((cd+1)) ;;

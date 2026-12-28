@@ -62,7 +62,8 @@ export function cmdSend(pane: string, message: string): void {
   const start = Date.now();
   ensureInsideTmux(SESSION_NAME);
 
-  if (!pane || !message) {
+  // Spaces alone would only press Enter, and that could accept whatever the agent is asking.
+  if (!pane || !message.trim()) {
     console.error(
       chalk.red("[agentgrid]") + ' Usage: agentgrid send <pane> "message"',
     );
@@ -115,8 +116,9 @@ export function cmdRead(pane: string, opts?: { lines?: number }): void {
 
   const lines = output.split("\n");
   const limit = opts?.lines ?? lines.length;
-  const display = lines.slice(-limit);
-  console.log(display.join("\n"));
+  // slice(-0) would be every line.
+  if (limit <= 0) return;
+  console.log(lines.slice(-limit).join("\n"));
 }
 
 /** Inject a file's contents as a prompt into a specific pane */

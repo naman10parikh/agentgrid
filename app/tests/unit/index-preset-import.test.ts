@@ -59,6 +59,9 @@ vi.mock("../../src/main/rpc-server", () => ({
 vi.mock("../../src/main/terminal-manager", () => ({
   TerminalManager: class {
     killAll() {}
+    getAll() {
+      return [];
+    }
     spawn() {}
     setModel() {}
     on() {}

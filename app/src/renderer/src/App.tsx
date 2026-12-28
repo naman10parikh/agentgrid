@@ -17,7 +17,6 @@ import { CouncilPanel } from "./components/CouncilPanel";
 import { Onboarding } from "./components/Onboarding";
 import { ToastContainer } from "./components/Toast";
 import { BudgetAlert } from "./components/BudgetAlert";
-import { ToastContainer } from "./components/Toast";
 import type {
   GridLayout,
   CliTool,

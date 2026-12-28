@@ -98,7 +98,7 @@ export function cmdLogs(pane: string, opts?: { lines?: number }): void {
 
   const lines = output.split("\n");
   const limit = opts?.lines ?? 50;
-  const display = lines.slice(-limit);
+  const display = limit <= 0 ? [] : lines.slice(-limit); // slice(-0) would be every line
   console.log(chalk.bold(`Logs from ${pane} (last ${display.length} lines):`));
   console.log(display.join("\n"));
 }

@@ -13,6 +13,7 @@ const TMUX = [
   "  list-panes) echo %1; echo %2 ;;",
   "  send-keys)",
   "    shift 3",
+  '    [ "$1" = -l ] && shift',
   '    case "$1" in --) shift ;; -*) exit 1 ;; esac',
   '    echo "$1" >> "$SENT" ;;',
   "esac",
