@@ -12,6 +12,7 @@ vi.mock("node:child_process", () => ({
 }));
 
 import { cmdLogs } from "../commands/monitor.js";
+import { cmdRead } from "../commands/send.js";
 
 describe("cmdLogs", () => {
   beforeEach(() => {
@@ -21,6 +22,15 @@ describe("cmdLogs", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it("shows no line of the pane for -n 0", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    cmdRead("Tests", { lines: 0 });
+    cmdLogs("Tests", { lines: 0 });
+    expect(log.mock.calls.flat().join("\n")).not.toContain("12 passed");
+    cmdRead("Tests", { lines: 1 });
+    expect(log).toHaveBeenLastCalledWith("12 passed");
   });
 
   it("shows the output of a labelled pane, and exits 1 for a pane that does not exist", () => {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 
 // No test here may start the real CLI.
@@ -50,6 +50,14 @@ describe("MCP failed calls", () => {
 });
 
 describe("MCP lines", () => {
+  it("answers under the id with the digits the client wrote", () => {
+    for (const id of ["12345678901234567890", "-9007199254740993", "1.50", "7", '"7"']) {
+      written.length = 0;
+      onData(`{"jsonrpc":"2.0","method":"ping","params":{"id":5,"a":"\\"id\\": 1"},"id":${id}}\n`);
+      expect(written).toEqual([`{"id":${id},"jsonrpc":"2.0","result":{}}\n`]);
+    }
+  });
+
   it("gives each request one answer, a line that is no request an error with id null, and a notification nothing", () => {
     vi.mocked(execFileSync).mockClear();
     written.length = 0;
@@ -147,16 +155,33 @@ describe("MCP grid_create", () => {
 
 describe("MCP pane_rename", () => {
   it("reports a pane it cannot find and renames no other pane", () => {
+    vi.stubEnv("TMUX_PANE", "");
     vi.mocked(execFileSync).mockClear();
     vi.mocked(execFileSync).mockImplementationOnce(() => {
       throw Object.assign(new Error("Command failed"), { stderr: "can't find pane: Builder 1" });
     });
     expect(callTool("pane_rename", { pane: "Builder 1", name: "Tests" })).toContain("ERROR: can't find pane");
     expect(execFileSync).toHaveBeenCalledTimes(1);
+    vi.unstubAllEnvs();
   });
 });
 
 describe("MCP pane_rename target", () => {
+  beforeEach(() => vi.stubEnv("TMUX_PANE", ""));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("takes a bare index from the window the server runs in, not the one on screen", () => {
+    vi.stubEnv("TMUX_PANE", "%4");
+    vi.mocked(execFileSync).mockClear();
+    vi.mocked(execFileSync).mockReturnValueOnce("@2\n");
+    callTool("pane_rename", { pane: "5", name: "Tests" });
+    expect(vi.mocked(execFileSync).mock.calls.map((c) => c[1]?.[3])).toEqual(["%4", "@2.5"]);
+    vi.mocked(execFileSync).mockClear();
+    vi.mocked(execFileSync).mockReturnValueOnce("\n");
+    expect(callTool("pane_rename", { pane: "5", name: "Tests" })).toContain("ERROR");
+    expect(execFileSync).toHaveBeenCalledTimes(1);
+  });
+
   it("lets a bare index mean only a pane of this window, and refuses an empty pane", () => {
     vi.mocked(execFileSync).mockClear();
     expect(callTool("pane_rename", { pane: "", name: "Tests" })).toContain("ERROR");

@@ -5,7 +5,8 @@ import { execFileSync } from "node:child_process";
 vi.mock("node:child_process", () => ({
   execSync: vi.fn(() => ""),
   execFileSync: vi.fn((_cmd: string, args: string[]) => {
-    if (args[0] === "display-message") return "@1\n";
+    // The command runs in pane %4 of window @2 in one test. The person looks at window @1.
+    if (args[0] === "display-message") return args.includes("%4") && args.includes("#{window_id}") ? "@2\n" : "@1\n";
     if (args[0] !== "list-panes") return "";
     return [
       "%1|@1|1|main:1.1|Docs",
@@ -30,6 +31,9 @@ function sentKeys(): unknown[] {
 }
 
 describe("resolvePane", () => {
+  beforeEach(() => vi.stubEnv("TMUX_PANE", ""));
+  afterEach(() => vi.unstubAllEnvs());
+
   it("finds a pane by id, ref, index and label", () => {
     expect(resolvePane("%4")).toBe("%4");
     expect(resolvePane("main:2.1")).toBe("%3");
@@ -42,6 +46,13 @@ describe("resolvePane", () => {
     expect(resolvePane("Docs")).toBe("%1");
   });
 
+  it("takes an index and a label from the window the command runs in, not the one on screen", () => {
+    vi.stubEnv("TMUX_PANE", "%4");
+    expect(resolvePane("1")).toBe("%3");
+    expect(resolvePane("Docs")).toBe("%3");
+    vi.unstubAllEnvs();
+  });
+
   it("refuses a label that names several panes, and a pane that does not exist", () => {
     expect(() => resolvePane("Twin")).toThrow("%5, %6");
     expect(() => resolvePane("%99")).toThrow("No pane matches");
@@ -52,6 +63,7 @@ describe("resolvePane", () => {
 describe("cmdSend", () => {
   beforeEach(() => {
     vi.stubEnv("TMUX", "/tmp/test,0,0");
+    vi.stubEnv("TMUX_PANE", "");
     vi.stubEnv("AGENTGRID_RUN_LOG", "/dev/null");
     vi.mocked(execFileSync).mockClear();
   });
@@ -69,12 +81,13 @@ describe("cmdSend", () => {
     log.mockRestore();
   });
 
-  it("exits 1 and sends nothing when no pane matches", () => {
+  it("exits 1 and sends nothing when no pane matches, or when the message is only spaces", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const exit = vi.spyOn(process, "exit").mockImplementation(() => {
       throw new Error("exit");
     });
     expect(() => cmdSend("%99", "hello")).toThrow("exit");
+    expect(() => cmdSend("%4", " ")).toThrow("exit");
     expect(exit).toHaveBeenCalledWith(1);
     expect(sentKeys()).toEqual([]);
     exit.mockRestore();

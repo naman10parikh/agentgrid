@@ -68,7 +68,8 @@ Set a label for the current pane (e.g., `agentgrid name "VP-ARCHITECT"`).
 
 ### `agentgrid broadcast "message"`
 
-Send a message to ALL panes simultaneously. The text is typed into each terminal.
+Send a message to every pane in the window the command runs in. The text is typed into each terminal. A pane in tmux copy
+mode (someone is scrolling it) is skipped, and the answer names it.
 
 ```bash
 agentgrid broadcast "focus on the auth module"

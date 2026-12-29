@@ -8,11 +8,9 @@ export default defineConfig({
     environment: "node",
     globals: true,
     pool: "forks",
-    poolOptions: {
-      forks: {
-        singleFork: true,
-      },
-    },
+    // One file at a time, because they share one tmux server. Each in a process of its own, because a "window" or a
+    // timer that one file leaves behind would break the next.
+    fileParallelism: false,
     // The app keeps the user's live panes on the "agentgrid" tmux server and their details in
     // ~/.agentgrid/terminal-sessions; the tests kill that server after each test, so they get their own.
     env: {

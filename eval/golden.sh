@@ -135,11 +135,28 @@ while [ "$ROUND" -le "$K" ]; do
     ok "mcp-status-and-pane-send"
   else bad "mcp-status-and-pane-send" "$MCP"; fi
 
-  # G6: kill clears the grid back to one pane.
-  if run_step kill "'$ROOT/agentgrid' kill" && wait_for 10 has_panes 1; then ok "kill-clears-to-1-pane"
+  # G6: while the person looks at another window, name, save, broadcast and kill still act on the caller's window.
+  T new-window -d -t "$SESSION:2"; T split-window -d -t "$SESSION:2"; T select-window -t "$SESSION:2"
+  if run_step away "export HOME='$TMP'; '$ROOT/agentgrid' name 'Lead | \"one\"' && '$ROOT/agentgrid' status --json && '$ROOT/agentgrid' save away >/dev/null &&
+      '$ROOT/agentgrid' broadcast 'echo AGAWAY_\$((40+3))' >/dev/null && '$ROOT/agentgrid' send 2 'echo AGSEND_\$((40+4))' >/dev/null" &&
+     wait_for 10 all_panes_show AGAWAY_43 && wait_for 10 pane_shows 2 AGSEND_44 &&
+     ! T capture-pane -p -t "$SESSION:2.1" | grep -q AG && ! T capture-pane -p -t "$SESSION:2.2" | grep -q AG &&
+     python3 - "$TMP" <<'PY'
+import json, sys
+status = open(sys.argv[1] + "/away.out").read().split("\n", 1)[1]
+label = 'Lead | "one"'
+saved = json.load(open(sys.argv[1] + "/.agentgrid/sessions/away.json"))["panes"]
+assert [p["label"] for p in json.loads(status)["panes"]].count(label) == 1
+assert len(saved) == 4 and saved[0]["label"] == label
+PY
+  then ok "acts-on-its-own-window"
+  else bad "acts-on-its-own-window" "$(head -c 300 "$TMP/away.out" 2>/dev/null)"; fi
+
+  # G7: kill clears the grid back to one pane, and leaves the window on screen alone.
+  if run_step kill "'$ROOT/agentgrid' kill" && wait_for 10 has_panes 1 && [ "$(T list-panes -t "$SESSION:2" | wc -l | tr -d ' ')" = 2 ]; then ok "kill-clears-to-1-pane"
   else bad "kill-clears-to-1-pane" "panes=$(panes)"; fi
 
-  # G7: every state-changing action left a line in the append-only run log (bash CLI and MCP path alike).
+  # G8: every state-changing action left a line in the append-only run log (bash CLI and MCP path alike).
   if python3 - "$AGENTGRID_RUN_LOG" <<'PY'
 import json, sys
 seen = {json.loads(l)["command"] for l in open(sys.argv[1]) if l.strip()}

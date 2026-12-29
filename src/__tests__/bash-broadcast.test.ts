@@ -11,8 +11,9 @@ const SCRIPT = fileURLToPath(new URL("../../agentgrid", import.meta.url));
 const TMUX_STUB = [
   "#!/bin/sh",
   String.raw`printf '%s\n' "$*" >> "$AG_LOG"`,
-  `[ "$1" = list-panes ] && echo %1`,
-  String.raw`for a in "$@"; do case "$a" in *\\\;) ;; *\;) exit 1 ;; esac; done`,
+  `[ "$1" = display-message ] && echo @1`,
+  `[ "$1" = list-panes ] && echo %1 0`,
+  String.raw`for a in "$@"; do case "$a" in \;|*\\\;) ;; *\;) exit 1 ;; esac; done`,
   "exit 0",
   "",
 ].join("\n");
@@ -37,7 +38,7 @@ it("bash broadcast delivers a message that ends in a semicolon", () => {
       },
     });
     expect(readFileSync(log, "utf-8")).toContain(
-      String.raw`send-keys -t %1 -- run the tests\; Enter`,
+      String.raw`send-keys -t %1 -l -- run the tests\; ; send-keys -t %1 Enter`,
     );
     expect(readFileSync(join(home, "runs.jsonl"), "utf-8")).toContain('"note":"1 panes"');
   } finally {

@@ -355,10 +355,19 @@ function handleToolCall(
         result = "ERROR: pane is empty";
         break;
       }
-      // tmux reads a bare "5" as window 5 when there is no pane 5. ":.5" can only mean pane 5 of this window.
-      const target = /^%\d+$|:\d*\.\d+$/.test(pane) ? pane : `:.${pane}`;
+      // tmux reads a bare "5" as window 5 when there is no pane 5. "@1.5" can only mean pane 5 of window @1.
       // Use tmux directly for non-current pane naming
       try {
+        let target = pane;
+        if (!/^%\d+$|:\d*\.\d+$/.test(pane)) {
+          // "This window" is the one this server runs in. tmux's own ":" is the one the person is looking at.
+          const own = process.env["TMUX_PANE"];
+          const windowId = own
+            ? execFileSync("tmux", ["display-message", "-p", "-t", own, "#{window_id}"], { encoding: "utf-8" }).trim()
+            : ":";
+          if (!windowId) throw new Error("could not tell which window this server runs in");
+          target = `${windowId}.${pane}`;
+        }
         execFileSync("tmux", ["set-option", "-p", "-t", target, "@pane_label", newName], {
           encoding: "utf-8",
         });
@@ -466,10 +475,20 @@ process.stdin.on("data", (chunk: string) => {
 
     const response = answerLine(trimmed);
     if (response) {
-      process.stdout.write(JSON.stringify(response) + "\n");
+      const { id, ...rest } = response;
+      const idText = typeof id === "number" ? numberAsWritten(trimmed, id) : JSON.stringify(id);
+      process.stdout.write(`{"id":${idText},${JSON.stringify(rest).slice(1)}\n`);
     }
   }
 });
+
+/** A request's id with the digits the client wrote: JSON.parse rounds a number above 2^53. */
+function numberAsWritten(line: string, id: number): string {
+  if (Number.isSafeInteger(id)) return String(id);
+  // Every number outside a string becomes a string, so parsing again keeps its digits.
+  const quoted = line.replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, (part) => (part[0] === '"' ? part : `"${part}"`));
+  return (JSON.parse(quoted) as { id: string }).id;
+}
 
 /** The answer to one line from the client, or null for a notification: it has no id and gets no answer. */
 function answerLine(line: string): McpResponse | null {

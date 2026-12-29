@@ -187,11 +187,12 @@ export function capturePaneOutput(target: string): string {
 /**
  * The pane id (%42) for a pane id, a ref (session:1.3), an index in the current window, or a label.
  * Only exact matches count, so text never reaches a pane nobody named. Throws when no pane or several panes match.
+ * "Current" is the window this command runs in. Without -t, tmux takes the window the person is looking at.
  */
 export function resolvePane(target: string): string {
   const format =
     "#{pane_id}|#{window_id}|#{pane_index}|#{session_name}:#{window_index}.#{pane_index}|#{@pane_label}";
-  const windowId = getCurrentWindowId();
+  const windowId = tmuxRun(["display-message", "-p", "-t", process.env["TMUX_PANE"] ?? "", "#{window_id}"]);
   const panes = tmuxRun(["list-panes", "-a", "-F", format])
     .split("\n")
     .filter(Boolean)
