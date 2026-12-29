@@ -51,7 +51,7 @@ export function cmdMonitor(opts?: { interval?: number }): void {
       console.log(`  ${statusIcon} ${chalk.bold(label)} (${agent})`);
 
       // Show last 3 lines of output
-      const output = capturePaneOutput(`:.${p.paneIndex}`);
+      const output = capturePaneOutput(p.paneId);
       if (output.trim()) {
         const lines = output.split("\n").filter(Boolean).slice(-3);
         for (const line of lines) {

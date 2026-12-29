@@ -14,7 +14,8 @@ description: Spawn a visible grid of AI coding agents (Claude Code, Codex, Gemin
 ## Steps
 
 1. **Check tmux.** Run `echo $TMUX`. If it prints nothing, run `agentgrid start` to open a tmux session first.
-   `agentgrid ROWSxCOLS` splits the window you are in, so run it in the window the user is watching.
+   `agentgrid ROWSxCOLS` splits the window on screen and types the agent command into each of its panes. Run it from an
+   empty new window (`tmux new-window`). It stops when another pane there already runs something.
 2. **Create the grid.** `agentgrid ROWSxCOLS [agent-command]`, for example:
 
    ```bash

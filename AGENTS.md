@@ -46,7 +46,8 @@ Limits to know before you call them:
 - `pane_send`, `pane_read` and `pane_inject` take a pane id (`%42`), a `ref` from `grid_status`, an index in the current
   window, or an exact label. If no pane or several panes match, they return an error and send nothing.
 - `broadcast`, `kill`, `save`, `name` and a pane index act on the window the command runs in, not on the window the person
-  is looking at. A new grid still opens in the window on screen.
+  is looking at. `NxM`, `setup`, `restore` and `launch` open in the window on screen, and stop when another pane there already
+  runs something. Open an empty window first: `tmux new-window`.
 - `broadcast` skips a pane that is in tmux copy mode and names it in its answer.
 - `pane_read` returns only what the pane shows on screen, not its scrollback.
 - The MCP server runs the first `agentgrid` on your `PATH`. To test a clone, put the clone first on `PATH`.

@@ -2,7 +2,7 @@
   "name": "Lattice",
   "description": "Spawn grids of coding agents (Claude, Codex, Gemini, Cursor) in one command.",
   "url": "https://github.com/naman10parikh/agentgrid",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "provider": {
     "organization": "Naman Parikh",
     "url": "https://github.com/naman10parikh"

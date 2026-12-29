@@ -1,8 +1,9 @@
 import chalk from "chalk";
 import {
   ensureInsideTmux,
-  getCurrentWindowId,
   getPaneCount,
+  ownPane,
+  ownWindowOrExit,
   sendKeys,
   setPaneOption,
   selectLayout,
@@ -16,13 +17,13 @@ export function cmdName(name: string): void {
     console.error(chalk.red("[agentgrid]") + " Usage: agentgrid name <name>");
     process.exit(1);
   }
-  tmuxRun(["set-option", "-p", "@pane_label", name]);
+  setPaneOption(ownPane(), "@pane_label", name);
   console.log(chalk.magenta("[agentgrid]") + ` Named: ${chalk.bold(name)}`);
 }
 
 export function cmdEqualize(): void {
   ensureInsideTmux(SESSION_NAME);
-  selectLayout("", "tiled");
+  selectLayout(ownWindowOrExit(), "tiled");
   console.log(chalk.magenta("[agentgrid]") + " Equalized");
 }
 
@@ -31,12 +32,12 @@ export function cmdSwap(direction: string): void {
   switch (direction) {
     case "up":
     case "prev":
-      tmuxRun(["swap-pane", "-U"]);
+      tmuxRun(["swap-pane", "-U", "-t", ownPane()]);
       console.log(chalk.magenta("[agentgrid]") + " Swapped up");
       break;
     case "down":
     case "next":
-      tmuxRun(["swap-pane", "-D"]);
+      tmuxRun(["swap-pane", "-D", "-t", ownPane()]);
       console.log(chalk.magenta("[agentgrid]") + " Swapped down");
       break;
     case "":
@@ -61,16 +62,21 @@ export function cmdAdd(direction = "right", agent?: string): void {
   ensureInsideTmux(SESSION_NAME);
 
   const flag = direction === "down" || direction === "d" ? "-v" : "-h";
-  tmuxRun(["split-window", flag, "-c", "#{pane_current_path}"]);
+  const windowId = ownWindowOrExit();
+  const added = tmuxRun(["split-window", flag, "-t", ownPane(), "-c", "#{pane_current_path}", "-P", "-F", "#{pane_id}"]);
+  if (!added) {
+    console.error(chalk.red("[agentgrid]") + " Nothing added: tmux could not split this pane");
+    process.exit(1);
+  }
 
-  const paneCount = getPaneCount();
-  setPaneOption("", "@pane_label", `Pane ${paneCount}`);
-  setPaneOption("", "@pane_status", "");
+  const paneCount = getPaneCount(windowId);
+  setPaneOption(added, "@pane_label", `Pane ${paneCount}`);
+  setPaneOption(added, "@pane_status", "");
 
   if (agent) {
     let cmd = agent;
     if (agent === "claude") cmd = "claude --effort max";
-    sendKeys("", cmd, true);
+    sendKeys(added, cmd, true);
     console.log(
       chalk.magenta("[agentgrid]") + ` Added pane → ${chalk.bold(agent)}`,
     );
@@ -78,16 +84,17 @@ export function cmdAdd(direction = "right", agent?: string): void {
     console.log(chalk.magenta("[agentgrid]") + ` Added pane (${direction})`);
   }
 
-  selectLayout("", "tiled");
+  selectLayout(windowId, "tiled");
 }
 
 export function cmdKill(): void {
   ensureInsideTmux(SESSION_NAME);
-  const count = getPaneCount();
-  while (getPaneCount() > 1) {
-    const panes = tmuxRun(["list-panes", "-F", "#{pane_index}"]);
+  const windowId = ownWindowOrExit();
+  const count = getPaneCount(windowId);
+  while (getPaneCount(windowId) > 1) {
+    const panes = tmuxRun(["list-panes", "-t", windowId, "-F", "#{pane_index}"]);
     const last = panes.split("\n").filter(Boolean).pop();
-    if (last) tmuxRun(["kill-pane", "-t", `:.${last}`]);
+    if (last) tmuxRun(["kill-pane", "-t", `${windowId}.${last}`]);
   }
   console.log(chalk.magenta("[agentgrid]") + ` Cleared (was ${count} panes)`);
 }

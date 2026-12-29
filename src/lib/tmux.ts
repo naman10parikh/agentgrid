@@ -74,15 +74,39 @@ export function tmuxRunRaw(cmd: string): string {
   }
 }
 
+/** The pane this command runs in, for -t. Without -t, tmux takes the window the person is looking at. */
+export function ownPane(): string {
+  return process.env["TMUX_PANE"] ?? "";
+}
+
+/** The window this command runs in. "" when tmux no longer knows its pane. */
 export function getCurrentWindowId(): string {
-  return tmuxRun(["display-message", "-p", "#{window_id}"]);
+  return tmuxRun(["display-message", "-p", "-t", ownPane(), "#{window_id}"]);
+}
+
+/** The same, for a command that changes panes: it stops when it cannot tell, since an empty -t is the window on screen. */
+export function ownWindowOrExit(): string {
+  const id = getCurrentWindowId();
+  if (id) return id;
+  console.error("[agentgrid] Nothing done: could not tell which window this command runs in");
+  process.exit(1);
+}
+
+/** The window on screen, where a new grid opens. With `mustBeFree` it stops when another pane there already runs something:
+ *  the grid types into every pane, and the text and the Enter would go to that agent. */
+export function windowOnScreen(mustBeFree: boolean): string {
+  const id = tmuxRun(["display-message", "-p", "#{window_id}"]);
+  const busy = mustBeFree ? listPanes(id).filter((p) => p.paneId !== ownPane() && normalizeAgentName(p.command) !== "shell") : [];
+  if (busy.length === 0) return id;
+  console.error(`[agentgrid] Nothing started: the window on screen already runs ${busy.map((p) => `${p.paneId} ${p.command}`).join(", ")}. Open an empty one first: tmux new-window`);
+  process.exit(1);
 }
 
 export function getSessionName(): string {
   return tmuxRun(["display-message", "-p", "#{session_name}"]);
 }
 
-export function listPanes(windowId?: string): PaneInfo[] {
+export function listPanes(windowId = getCurrentWindowId()): PaneInfo[] {
   const target = windowId ? `-t ${windowId}` : "";
   const format =
     "#{pane_id}|#{pane_index}|#{@pane_label}|#{pane_current_command}|#{pane_current_path}|#{@pane_status}|#{pane_pid}";
@@ -134,7 +158,7 @@ export function listAllPanes(): PaneInfo[] {
     });
 }
 
-export function getPaneCount(windowId?: string): number {
+export function getPaneCount(windowId = getCurrentWindowId()): number {
   const target = windowId ? `-t ${windowId}` : "";
   const raw = tmuxRunRaw(`list-panes ${target}`);
   return raw ? raw.split("\n").filter(Boolean).length : 0;
@@ -192,7 +216,7 @@ export function capturePaneOutput(target: string): string {
 export function resolvePane(target: string): string {
   const format =
     "#{pane_id}|#{window_id}|#{pane_index}|#{session_name}:#{window_index}.#{pane_index}|#{@pane_label}";
-  const windowId = tmuxRun(["display-message", "-p", "-t", process.env["TMUX_PANE"] ?? "", "#{window_id}"]);
+  const windowId = getCurrentWindowId();
   const panes = tmuxRun(["list-panes", "-a", "-F", format])
     .split("\n")
     .filter(Boolean)

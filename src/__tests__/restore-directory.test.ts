@@ -14,7 +14,7 @@ vi.mock("../lib/constants.js", () => ({
 }));
 vi.mock("../lib/tmux.js", () => ({
   ensureInsideTmux: vi.fn(),
-  getCurrentWindowId: vi.fn(() => "@1"),
+  windowOnScreen: vi.fn(() => "@1"),
   sendKeys: vi.fn(() => true),
   setPaneOption: vi.fn(),
   selectLayout: vi.fn(),

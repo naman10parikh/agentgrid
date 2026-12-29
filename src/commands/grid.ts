@@ -1,7 +1,7 @@
 import chalk from "chalk";
 import {
   ensureInsideTmux,
-  getCurrentWindowId,
+  windowOnScreen,
   getPaneCount,
   sendKeys,
   setPaneOption,
@@ -59,7 +59,7 @@ export function cmdGrid(
       ` Creating ${chalk.bold(`${rows}x${cols}`)} grid (${total} panes)...`,
   );
 
-  const windowId = getCurrentWindowId();
+  const windowId = windowOnScreen(!!command);
 
   // Create panes
   for (let i = 1; i < total; i++) {
