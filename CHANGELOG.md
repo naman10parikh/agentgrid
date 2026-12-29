@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.1 (2026-12-28)
+
+### Fixed
+
+- Every command acts on the window that it runs in, and a new grid, `setup`, `restore` and `launch` stop when a pane on screen is busy. Before, a command that an agent ran could type into, or close, the agents in the window on screen.
+- `broadcast` skips a pane in copy mode and names it.
+
 ## v2.0.0 (2026-03-24)
 
 ### Added

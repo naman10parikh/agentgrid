@@ -4,6 +4,7 @@ import {
   ensureTmux,
   isInsideTmux,
   getSessionName,
+  ownWindowOrExit,
   tmuxRunRaw,
 } from "../lib/tmux.js";
 import { VERSION, SESSION_NAME } from "../lib/constants.js";
@@ -134,7 +135,7 @@ export function cmdTerminalSetup(): void {
   }
 
   // Send /terminal-setup to all Claude panes
-  const raw = tmuxRunRaw("list-panes -F '#{pane_id}|#{pane_current_command}'");
+  const raw = tmuxRunRaw(`list-panes -t ${ownWindowOrExit()} -F '#{pane_id}|#{pane_current_command}'`);
   if (!raw) return;
 
   let count = 0;

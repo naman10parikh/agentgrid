@@ -7,10 +7,11 @@ import { expect, it } from "vitest";
 
 const SCRIPT = fileURLToPath(new URL("../../agentgrid", import.meta.url));
 
-// Stands in for tmux: writes each call to a file.
+// Stands in for tmux: writes each call to a file. This command's window is @1, and the pane it adds is %9.
 const TMUX_STUB = [
   "#!/bin/sh",
   String.raw`printf '%s\n' "$*" >> "$AG_LOG"`,
+  'case "$1" in display-message) echo @1 ;; split-window) echo %9 ;; esac',
   "exit 0",
   "",
 ].join("\n");
@@ -35,7 +36,7 @@ it("bash add starts an agent that carries its own flags", () => {
       },
     });
     expect(readFileSync(log, "utf-8")).toContain(
-      "send-keys claude --model opus --effort max Enter",
+      "send-keys -t %9 claude --model opus --effort max Enter",
     );
   } finally {
     rmSync(home, { recursive: true, force: true });

@@ -7,6 +7,6 @@ authors:
     given-names: Naman
 repository-code: "https://github.com/naman10parikh/agentgrid"
 license: MIT
-version: "2.0.0"
+version: "2.0.1"
 abstract: "Spawn grids of coding agents (Claude, Codex, Gemini, Cursor) in one command."
 keywords: ["agent-native", "tmux", "multi-agent", "orchestration"]

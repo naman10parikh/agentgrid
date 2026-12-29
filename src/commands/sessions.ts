@@ -10,7 +10,7 @@ import {
 import { join, basename } from "node:path";
 import {
   ensureInsideTmux,
-  getCurrentWindowId,
+  windowOnScreen,
   listPanes,
   sendKeys,
   setPaneOption,
@@ -45,7 +45,7 @@ export function cmdSave(name = "default"): void {
   const panes = listPanes();
   const savedPanes: SavedPane[] = panes.map((p) => {
     // Capture buffer
-    const buf = capturePaneOutput(`:.${p.paneIndex}`);
+    const buf = capturePaneOutput(p.paneId);
     if (buf.trim()) {
       writeFileSync(join(SESSIONS_DIR, `${name}-pane-${p.paneIndex}.txt`), buf);
     }
@@ -132,7 +132,7 @@ export function cmdRestore(name?: string, opts?: { noStart?: boolean }): void {
     process.exit(1);
   }
 
-  const windowId = getCurrentWindowId();
+  const windowId = windowOnScreen(true);
 
   // Create panes
   for (let i = 1; i < total; i++) {

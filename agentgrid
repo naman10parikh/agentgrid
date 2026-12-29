@@ -1,11 +1,11 @@
 #!/bin/bash
 # agentgrid — Spawn a grid of AI coding agents in one command
 # https://github.com/naman10parikh/agentgrid
-# MIT License | v2.0.0
+# MIT License | v2.0.1
 
 set -euo pipefail
 
-VERSION="2.0.0"
+VERSION="2.0.1"
 CONFIG_DIR="${HOME}/.agentgrid"
 CONFIG_FILE="${CONFIG_DIR}/config.json"
 SOUNDS_DIR="${CONFIG_DIR}/sounds"
@@ -170,6 +170,16 @@ ensure_inside_tmux() {
 # agents. Prints nothing when that pane is gone, so a caller must stop on an empty answer.
 own_window() { tmux display-message -p -t "${TMUX_PANE:-}" '#{window_id}' 2>/dev/null || true; }
 
+# A new grid opens in the window on screen and types into each of its panes. Stop when a pane there, other than the one
+# this command runs in, already runs something: the text and the Enter would go to that agent.
+refuse_busy_window() {  # refuse_busy_window <window-id>
+    local busy
+    busy=$(tmux list-panes -t "$1" -F '#{pane_id} #{pane_current_command}' 2>/dev/null | grep -v "^${TMUX_PANE:-none} " | grep -vE ' -?(ba|z|fi|da|k|tc)?sh$' || true)
+    [ -z "$busy" ] && return 0
+    err "Nothing started: the window on screen already runs $(echo "$busy" | tr '\n' ',' | sed 's/,$//; s/,/, /g'). Open an empty one first: tmux new-window"
+    return 1
+}
+
 # Sets REPLY to a JSON string that holds the text. No quotes around the patterns: bash 3.2 would keep them.
 json_string() {
     local LC_ALL=C  # byte by byte: in UTF-8, macOS counts the joiner inside an emoji as a control character
@@ -320,6 +330,7 @@ cmd_grid() {
     log "Creating ${BOLD}${rows}x${cols}${NC} grid (${total} panes)..."
 
     local window=$(tmux display-message -p '#{window_id}')
+    [ -z "$command" ] || refuse_busy_window "$window" || exit 1
 
     # Create panes: split pane 1, re-tile after each split.
     for ((i=1; i<total; i++)); do
@@ -492,6 +503,7 @@ cmd_setup() {
     log "Creating ${BOLD}${rows}x${cols}${NC} grid..."
 
     local window=$(tmux display-message -p '#{window_id}')
+    refuse_busy_window "$window" || return 1
 
     # Build the grid splits
     for ((r=1; r<rows; r++)); do
@@ -568,6 +580,8 @@ cmd_launch() {
     local preset_file="${PRESETS_DIR}/${preset_name}.json"
     [ -f "$preset_file" ] || { err "Preset '${preset_name}' not found."; cmd_preset list; exit 1; }
 
+    local window=$(tmux display-message -p '#{window_id}')
+    refuse_busy_window "$window" || exit 1
     log "Launching: ${BOLD}${preset_name}${NC}"
     python3 << PYEOF
 import json, subprocess, time, math
@@ -581,10 +595,10 @@ time.sleep(1)
 for i, pane in enumerate(panes):
     idx = i + 1
     name = pane.get("name", f"Agent {idx}")
-    subprocess.run(["tmux", "set-option", "-p", "-t", f":.{idx}", "@pane_label", name], check=False)
+    subprocess.run(["tmux", "set-option", "-p", "-t", f"$window.{idx}", "@pane_label", name], check=False)
     agent = pane.get("agent", "")
     if agent:
-        subprocess.run(["tmux", "send-keys", "-t", f":.{idx}", agent, "Enter"], check=False)
+        subprocess.run(["tmux", "send-keys", "-t", f"$window.{idx}", agent, "Enter"], check=False)
 print(f"  Launched {total} panes from '" + "$preset_name" + "'")
 PYEOF
 }
@@ -869,6 +883,7 @@ cmd_restore() {
     [ -z "$total" ] || [ "$total" -eq 0 ] && { err "Empty session file"; return 1; }
 
     local window=$(tmux display-message -p '#{window_id}')
+    refuse_busy_window "$window" || return 1
 
     # Create panes using split+tile approach
     for ((i=1; i<total; i++)); do
@@ -1047,7 +1062,7 @@ cmd_dashboard() {
 
     local mode="${1:-}"
     local session=$(tmux display-message -p '#{session_name}')
-    local total=$(tmux list-panes | wc -l | tr -d ' ')
+    local total=$(tmux list-panes -t "$(own_window)" | wc -l | tr -d ' ')
 
     if [ "$mode" = "live" ] || [ "$mode" = "watch" ]; then
         # Live mode — refreshes every 2s
@@ -1099,7 +1114,7 @@ _draw_dashboard_table() {
 
         printf "  ${DIM}│${NC} %-3s ${DIM}│${NC} %-16s ${DIM}│${NC} %-16s ${DIM}│${NC} %b${DIM}│${NC}\n" \
             "$idx" "${label:0:16}" "${cmd:0:16}" "$sd"
-    done < <(tmux list-panes -F '#{pane_index}|#{pane_current_command}|#{@pane_status}|#{@pane_label}' 2>/dev/null)
+    done < <(tmux list-panes -t "$(own_window)" -F '#{pane_index}|#{pane_current_command}|#{@pane_status}|#{@pane_label}' 2>/dev/null)
 
     echo -e "  ${DIM}└─────┴──────────────────┴──────────────────┴────────────┘${NC}"
     echo ""
@@ -1110,8 +1125,8 @@ cmd_swap() {
     ensure_inside_tmux
     local direction="${1:-}"
     case "$direction" in
-        up|prev)    tmux swap-pane -U; log "Swapped up" ;;
-        down|next)  tmux swap-pane -D; log "Swapped down" ;;
+        up|prev)    tmux swap-pane -U -t "${TMUX_PANE:-}"; log "Swapped up" ;;
+        down|next)  tmux swap-pane -D -t "${TMUX_PANE:-}"; log "Swapped down" ;;
         "")
             echo -e "\n${BOLD}Swap & arrange panes:${NC}"
             echo -e "  ${CYAN}agentgrid swap up${NC}     Swap with previous pane"
@@ -1134,16 +1149,15 @@ cmd_add() {
     local direction="${1:-right}"
     local agent="${2:-}"
 
-    case "$direction" in
-        right|r)  tmux split-window -h -c "#{pane_current_path}" ;;
-        down|d)   tmux split-window -v -c "#{pane_current_path}" ;;
-        *)        tmux split-window -h -c "#{pane_current_path}" ;;
-    esac
+    local w=$(own_window) side="-h" new
+    [ -z "$w" ] && { err "Nothing added: could not tell which window this command runs in"; return 1; }
+    case "$direction" in down|d) side="-v" ;; esac
+    new=$(tmux split-window "$side" -t "${TMUX_PANE:-}" -c "#{pane_current_path}" -P -F '#{pane_id}')
 
     # Name it
-    local pane_count=$(tmux list-panes | wc -l | tr -d ' ')
-    tmux set-option -p @pane_label "Pane ${pane_count}" 2>/dev/null
-    tmux set-option -p @pane_status "" 2>/dev/null
+    local pane_count=$(tmux list-panes -t "$w" | wc -l | tr -d ' ')
+    tmux set-option -p -t "$new" @pane_label "Pane ${pane_count}" 2>/dev/null
+    tmux set-option -p -t "$new" @pane_status "" 2>/dev/null
 
     # Optionally name it
     if [ -n "$agent" ] && [ "$agent" != "right" ] && [ "$agent" != "down" ]; then
@@ -1154,11 +1168,11 @@ cmd_add() {
         if check_agent_installed "$agent_bin" || agent_install_hint "$agent_bin" | grep -q .; then
             local add_cmd="$agent"
             if [ "$agent_bin" = "claude" ] && [[ "$agent" != *"--effort"* ]]; then add_cmd="$agent --effort max"; fi
-            tmux send-keys "$add_cmd" Enter 2>/dev/null
+            tmux send-keys -t "$new" "$add_cmd" Enter 2>/dev/null
             log "Added pane → ${BOLD}${agent}${NC}"
         else
             # Treat as a name
-            tmux set-option -p @pane_label "$agent" 2>/dev/null
+            tmux set-option -p -t "$new" @pane_label "$agent" 2>/dev/null
             log "Added pane: ${BOLD}${agent}${NC}"
         fi
     else
@@ -1166,7 +1180,7 @@ cmd_add() {
     fi
 
     # Re-equalize
-    tmux select-layout tiled 2>/dev/null
+    tmux select-layout -t "$w" tiled 2>/dev/null
 }
 
 # ─── Utility ───
@@ -1193,7 +1207,7 @@ cmd_broadcast() {
     [ -n "$missed" ] && log "${YELLOW}Not sent to:${missed}${NC} (in tmux copy mode, or refused). Press q there, then use: agentgrid send"
     ag_record_run broadcast ok "${c} panes" "$(date +%s)"
 }
-cmd_equalize() { ensure_inside_tmux; tmux select-layout tiled; log "Equalized"; }
+cmd_equalize() { ensure_inside_tmux; tmux select-layout -t "$(own_window)" tiled; log "Equalized"; }
 
 # ─── Setup helpers (execute, not just tips) ───
 cmd_terminal_setup() {
@@ -1215,7 +1229,7 @@ cmd_terminal_setup() {
                 tmux send-keys -t "$pane_id" "/terminal-setup" Enter 2>/dev/null
                 count=$((count + 1))
             fi
-        done < <(tmux list-panes -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
+        done < <(tmux list-panes -t "$(own_window)" -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
 
         if [ "$count" -gt 0 ]; then
             log "Sent ${CYAN}/terminal-setup${NC} to ${BOLD}${count}${NC} Claude panes"
@@ -1226,7 +1240,7 @@ cmd_terminal_setup() {
         fi
     else
         # Just current pane
-        tmux send-keys "/terminal-setup" Enter 2>/dev/null
+        tmux send-keys -t "${TMUX_PANE:-}" "/terminal-setup" Enter 2>/dev/null
         log "Sent ${CYAN}/terminal-setup${NC} to current pane"
     fi
     echo ""
