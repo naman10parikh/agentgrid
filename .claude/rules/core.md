@@ -35,4 +35,4 @@ Done means you used the result the way its user gets it and looked at the screen
 
 ## Writing
 
-Answer in the first line. Plain short words, no em dashes, every detail that matters. For status, use the `status-update` skill.
+Answer in the first line. Plain short words, no em dashes, every detail that matters. Put each answer whole in the last message of the turn: a note longer than two short sentences before a tool call reaches the reader as one line, and the rest is lost. For status, use the `status-update` skill.
