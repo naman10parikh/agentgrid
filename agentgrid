@@ -1197,8 +1197,12 @@ cmd_broadcast() {
     # -l: "Escape" is a word here, not a key. "--": text that starts with a dash is not a flag.
     # In copy mode (someone is scrolling the pane) tmux takes typed keys as scroll commands, so skip that pane.
     # Count only the panes that took the text.
+    local put
     while read -r p mode; do
-        if [ "${mode:-0}" = 0 ] && tmux send-keys -t "$p" -l -- "$t" \; send-keys -t "$p" Enter 2>/dev/null </dev/null
+        put=(send-keys -t "$p" -l -- "$t")
+        # Typed, each line break would act as Enter in a shell or Aider: text with several lines goes in as one paste.
+        [[ "$t" == *$'\n'* ]] && put=(set-buffer -b "agentgrid-send-$$" -- "$t" \; paste-buffer -d -p -b "agentgrid-send-$$" -t "$p")
+        if [ "${mode:-0}" = 0 ] && tmux "${put[@]}" \; send-keys -t "$p" Enter 2>/dev/null </dev/null
         then c=$((c+1)); else missed="${missed} ${p}"; fi
     done <<< "$panes"
     [ "$c" -eq 0 ] && { err "Nothing sent: every pane refused the text or is in tmux copy mode (press q there)"; ag_record_run broadcast error "0 panes" "$(date +%s)"; return 1; }

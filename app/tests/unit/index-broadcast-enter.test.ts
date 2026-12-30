@@ -117,7 +117,8 @@ describe("text sent to an agent", () => {
     vi.runAllTimers();
 
     expect(written).toHaveLength(2);
-    expect(written[0]).toMatch(/^COUNCIL DELIBERATION: "Ship it\?"/);
+    // Its two lines go in as one paste
+    expect(written[0]).toContain('\x1b[200~COUNCIL DELIBERATION: "Ship it?"\nRespond');
     expect(written[1]).toBe("\r");
   });
 

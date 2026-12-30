@@ -29,22 +29,28 @@ function bash(body: string): string {
   return execFileSync("bash", [file], { encoding: "utf-8", maxBuffer: 1e8, env });
 }
 
-/** What tmux types for one call: a last ";" ends a command unless escaped, and without -l a key's name is that key. */
+/** What one tmux call puts into the panes. A last ";" ends a command unless escaped, without -l a key's name is that key,
+ * and a line break that is typed acts as Enter, while a paste keeps its lines together. */
 function typed(args: string[]): Record<string, string> {
   const panes: Record<string, string> = {};
-  let [pane, literal, options] = ["", false, true];
+  let [command, pane, buffer, literal, options] = ["", "", "", false, true];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? "";
-    if (arg === ";") [literal, options] = [false, true];
-    else if (options && arg === "send-keys") continue;
-    else if (options && arg === "-t") pane = args[++i] ?? "";
+    if (arg === ";") [command, literal, options] = ["", false, true];
+    else if (!command) command = arg;
+    else if (options && arg === "-t") {
+      pane = args[++i] ?? "";
+      if (command === "paste-buffer") panes[pane] = (panes[pane] ?? "") + buffer;
+    } else if (options && arg === "-b") i++;
+    else if (options && command === "paste-buffer") continue;
     else if (options && arg === "-l") literal = true;
     else if (options && arg === "--") options = false;
     else {
       options = false;
       const text = arg.replace(/\\;$/, ";");
       const isKey = !literal && KEYS.some((key) => key.toLowerCase() === text.toLowerCase());
-      panes[pane] = (panes[pane] ?? "") + (isKey ? "<" + text + ">" : text);
+      if (command === "set-buffer") buffer = text;
+      else panes[pane] = (panes[pane] ?? "") + (isKey ? "<" + text + ">" : text.replaceAll("\n", "<Enter>"));
     }
   }
   return panes;
@@ -56,7 +62,7 @@ tmux() {
   case "$1" in
     display-message) case "$*" in *"-t %1 "*) echo @1 ;; *) echo @2 ;; esac ;;
     list-panes) case "$*" in *"@1"*) printf '%s\n' "$OWN" ;; *) printf '%%8 0\n%%9 0\n' ;; esac ;;
-    send-keys) printf '%s\1' "$@" >&3; printf '\2' >&3 ;;
+    send-keys | set-buffer) printf '%s\1' "$@" >&3; printf '\2' >&3 ;;
   esac
 }
 ag_record_run() { :; }
