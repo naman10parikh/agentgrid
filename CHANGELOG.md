@@ -6,6 +6,10 @@
 
 - Every command acts on the window that it runs in, and a new grid, `setup`, `restore` and `launch` stop when a pane on screen is busy. Before, a command that an agent ran could type into, or close, the agents in the window on screen.
 - `broadcast` skips a pane in copy mode and names it.
+- A message of several lines goes into a pane as one paste, from `send`, `broadcast`, the MCP tools and the desktop app. Before, each line break acted as Enter in a shell or Aider.
+- `send` and `broadcast` take a message that starts with a dash, such as a list item.
+- Desktop app: an agent that sends text with the MCP tool `pane_send` now has Enter pressed after it. Claude and Codex read the old line break as a new line in the prompt, so the message was not sent.
+- Desktop app: no agent runs on without a pane. "Restore Session" stops the agents that still run, `grid_create` and `preset_load` refuse to replace an open grid, and the installed app has no Reload item.
 
 ## v2.0.0 (2026-03-24)
 

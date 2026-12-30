@@ -167,9 +167,14 @@ export function getPaneCount(windowId = getCurrentWindowId()): number {
 /** Type text into a pane as written, then press Enter if asked. False when tmux refused it. */
 export function sendKeys(target: string, keys: string, enter = false): boolean {
   // -l: "Escape" is a word here, not a key. A last ";" would end the tmux command unless escaped.
-  const args = keys
-    ? ["send-keys", "-t", target, "-l", "--", keys.replace(/;$/, "\\;")]
-    : [];
+  const text = keys.replace(/;$/, "\\;");
+  const buffer = `agentgrid-send-${process.pid}`;
+  // Typed, each line break would act as Enter in a shell or Aider: text with several lines goes in as one paste.
+  const args = !keys
+    ? []
+    : keys.includes("\n")
+      ? ["set-buffer", "-b", buffer, "--", text, ";", "paste-buffer", "-d", "-p", "-b", buffer, "-t", target]
+      : ["send-keys", "-t", target, "-l", "--", text];
   if (enter) {
     if (keys) args.push(";");
     args.push("send-keys", "-t", target, "Enter");

@@ -81,4 +81,18 @@ describe("terminal.write over the socket", () => {
     expect(write({ paneId: "live", data: "hello" })).toBe(true);
     expect(written).toEqual(["hello"]);
   });
+
+  it("presses Enter after a message, and gives several lines as one paste", async () => {
+    await vi.waitFor(() => expect(methods.has("terminal.write")).toBe(true));
+    const write = methods.get("terminal.write")!;
+    written.length = 0;
+
+    write({ paneId: "live", data: "one line", enter: true });
+    await vi.waitFor(() => expect(written).toEqual(["one line", "\r"]));
+
+    write({ paneId: "live", data: "line 1\nline 2", enter: true });
+    await vi.waitFor(() =>
+      expect(written.slice(2)).toEqual(["\x1b[200~line 1\nline 2\x1b[201~", "\r"]),
+    );
+  });
 });

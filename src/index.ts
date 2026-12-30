@@ -141,12 +141,15 @@ program
 program
   .command("broadcast <text...>")
   .description("Send message to all panes")
+  .allowUnknownOption()
   .action((text: string[]) => cmdBroadcast(text.join(" ")));
 
 // ─── Per-pane messaging (NEW) ───
 program
   .command("send <pane> <message...>")
   .description("Send message to specific pane")
+  // A message may start with a dash ("- write the auth tests"): that is text, not an option.
+  .allowUnknownOption()
   .action((pane: string, message: string[]) =>
     cmdSend(pane, message.join(" ")),
   );

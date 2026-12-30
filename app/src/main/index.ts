@@ -845,6 +845,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.SESSION_RESTORE, () => {
     const grid = gridManager.restoreSession();
     if (grid) {
+      // As in GRID_CREATE: an agent left running would have no pane to see or close it in
+      for (const paneId of terminalManager.getAll()) terminalManager.kill(paneId);
       // tmux-backed — no stagger needed
       for (const pane of grid.panes) {
         spawnTerminalForPane(pane.id, pane.cwd, pane.agent);
@@ -1499,7 +1501,9 @@ function clearPaneTimer(paneId: string): void {
 
 /** Type text into a pane, then press Enter. Enter is \r: agent CLIs read \n (Ctrl+J) as a new line in the prompt */
 function submitText(paneId: string, text: string): void {
-  terminalManager.write(paneId, text);
+  // Several lines go in as one paste: typed, each line break would act as Enter in a shell or Aider.
+  // tmux reads these marks itself and passes them on only to a program that asked for them
+  terminalManager.write(paneId, text.includes("\n") ? `\x1b[200~${text}\x1b[201~` : text);
   // Enter goes on its own, after the text: in the same write it can be taken for part of a paste
   setTimeout(() => terminalManager.write(paneId, "\r"), 100);
 }
@@ -1708,8 +1712,8 @@ function buildMenu(): void {
           click: () => mainWindow?.webContents.send("menu:command-palette"),
         },
         { type: "separator" },
-        { role: "reload" },
-        { role: "forceReload" },
+        // Not in the installed app: a reload empties the window while the agents run on unseen
+        ...(app.isPackaged ? [] : [{ role: "reload" as const }, { role: "forceReload" as const }]),
         { role: "toggleDevTools" },
         { type: "separator" },
         { role: "resetZoom" },
@@ -1807,14 +1811,20 @@ function createTray(): void {
 
 function setupRpcServer(): void {
   rpcServer.register("grid.get", "Get current grid state", () => gridManager.get());
-  rpcServer.register("grid.create", "Create a new grid", (p) =>
-    gridManager.create(
+  // These two only write a layout: over an open grid, its agents would run on where no command reaches them
+  const refuseOverRunningAgents = (): void => {
+    if (terminalManager.getAll().length === 0) return;
+    throw new Error("Agents are running in the app. Close their panes first.");
+  };
+  rpcServer.register("grid.create", "Create a new grid", (p) => {
+    refuseOverRunningAgents();
+    return gridManager.create(
       (p.rows as number) ?? 2,
       (p.cols as number) ?? 3,
       (p.agent as CliTool) ?? "claude",
       (p.cwd as string) ?? process.cwd(),
-    ),
-  );
+    );
+  });
   rpcServer.register("pane.list", "List all panes", () => gridManager.getAllPanes());
   rpcServer.register("pane.rename", "Rename a pane", (p) =>
     gridManager.renamePane(p.paneId as string, p.label as string),
@@ -1830,15 +1840,17 @@ function setupRpcServer(): void {
     return true;
   });
   rpcServer.register("preset.list", "List saved presets", () => gridManager.listPresets());
-  rpcServer.register("preset.load", "Load a preset", (p) =>
-    gridManager.loadPreset(p.name as string),
-  );
+  rpcServer.register("preset.load", "Load a preset", (p) => {
+    refuseOverRunningAgents();
+    return gridManager.loadPreset(p.name as string);
+  });
   rpcServer.register("terminal.write", "Write data to a terminal pane", (p) => {
     // The caller reports a send as done, so a pane with no terminal must be an error
     if (!terminalManager.has(p.paneId as string)) {
       throw new Error(`No running terminal in pane ${p.paneId}`);
     }
-    terminalManager.write(p.paneId as string, p.data as string);
+    if (p.enter) submitText(p.paneId as string, p.data as string);
+    else terminalManager.write(p.paneId as string, p.data as string);
     return true;
   });
   rpcServer.register("terminal.read", "Read last N lines from a pane, with its stats", (p) => {

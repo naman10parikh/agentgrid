@@ -126,10 +126,10 @@ server.tool(
   "Send text/command to a specific terminal pane",
   {
     paneId: z.string().describe("The pane ID to send text to"),
-    text: z.string().describe("Text or command to send (newline appended automatically)"),
+    text: z.string().describe("Text or command to send (Enter is pressed after it)"),
   },
   async ({ paneId, text }) => {
-    await rpcCall("terminal.write", { paneId, data: text + "\n" });
+    await rpcCall("terminal.write", { paneId, data: text, enter: true });
     return { content: [{ type: "text" as const, text: `Sent to ${paneId}: ${text}` }] };
   },
 );
