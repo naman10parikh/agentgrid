@@ -47,7 +47,7 @@ Limits to know before you call them:
   window, or an exact label. If no pane or several panes match, they return an error and send nothing.
 - `broadcast`, `kill`, `save`, `name` and a pane index act on the window the command runs in, not on the window the person
   is looking at. `NxM`, `setup`, `restore` and `launch` open in the window on screen, and stop when another pane there already
-  runs something. Open an empty window first: `tmux new-window`.
+  runs something (`NxM` without an agent only adds empty panes, so it goes on). Open an empty window first: `tmux new-window`.
 - `broadcast` skips a pane that is in tmux copy mode and names it in its answer.
 - `pane_read` returns only what the pane shows on screen, not its scrollback.
 - The MCP server runs the first `agentgrid` on your `PATH`. To test a clone, put the clone first on `PATH`.
@@ -160,7 +160,7 @@ brain/                # the company-brain knowledge graph (MOC + ORG_CONTEXT/MEM
 
 - **Spotify-queue rule:** a follow-up bug discovered while editing a surface goes back to the worker that owns that surface (CLI command files vs app main/renderer modules), not a cold broadcast.
 - **Test before signal:** `pnpm build`, `pnpm test` and `pnpm eval` must pass before a change is "done". The app has its own gate (`pnpm --dir app test`). CI does not run it, so run it yourself after any change in `app/`.
-- **What the tests miss:** `pnpm test` runs the TypeScript copies, not the bash commands. `pnpm eval` runs the bash grid, status, name, save, broadcast and kill. It does not run the bash `restore`, `add` or `launch`: if you change one, add a task to `eval/golden.sh`. The golden tasks use `sh` in place of a real agent, so a pass does not show that a prompt or skill helps a model.
+- **What the tests miss:** `pnpm test` runs the TypeScript copies, and some bash commands against a stand-in for tmux. Only `pnpm eval` uses a real tmux. It runs the bash grid, status, name, save, broadcast and kill there, but not `restore`, `add` or `launch`: if you change one, add a task to `eval/golden.sh`. The golden tasks use `sh` in place of a real agent, so a pass does not show that a prompt or skill helps a model.
 - **One source of truth:** IPC channels are defined once in `app/packages/shared/src/types.ts` (`IPCChannels`) — never redeclare them. The CLI's agent list lives in two places that must match: `src/lib/constants.ts`, and `KNOWN_AGENTS` plus the install functions in the bash script `agentgrid`. A test compares the install commands, but not `KNOWN_AGENTS`.
 - **Cross-repo hygiene (public repo):** no `/Users/...` paths, no internal project names, no personal data in committed docs.
 
