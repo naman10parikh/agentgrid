@@ -6,7 +6,7 @@
 ## What it does
 
 agentgrid spawns a visible grid of AI coding agents in one command, one agent per tmux pane, and tracks each one:
-working, waiting, done or idle. Its agent employee is **Lattice** ([identity/SOUL.md](identity/SOUL.md)), whose job is
+working, waiting, done or idle. In the CLI, only Claude Code with agentgrid's hooks reports this: other agents always show idle. Its agent employee is **Lattice** ([identity/SOUL.md](identity/SOUL.md)), whose job is
 **dispatch**: splitting work across agents, handing out missions and following them to done. Use it when one task
 splits into parts that several agents can do side by side.
 
@@ -23,12 +23,12 @@ splits into parts that several agents can do side by side.
 | `agentgrid read <pane> -n 40` | read a pane's last lines |
 | `agentgrid broadcast "<text>"` | send the same line to every pane in the window the command runs in |
 | `agentgrid monitor` · `agentgrid dashboard` | `monitor` shows every pane in the window live and runs until Ctrl+C; `dashboard` prints the window once (`dashboard live` refreshes every 2 seconds) |
-| `agentgrid save <name>` · `agentgrid restore <name>` | save and restore a grid, with conversation ids |
-| `agentgrid launch <preset>` · `agentgrid preset list` | start a built-in team layout |
+| `agentgrid save <name>` · `agentgrid restore <name>` | save and restore a grid; conversations return reliably only in Claude Code |
+| `agentgrid launch <preset>` · `agentgrid preset list` | start a team layout from `~/.agentgrid/presets` (filled by `install.sh`) |
 | `agentgrid kill` | clear the grid back to one pane |
 | `agentgrid memory-search "<query>"` | BM25 search over this repository's memory and docs |
 | `agentgrid sandbox-run "<command>"` | run a command in an isolated E2B microVM (needs `E2B_API_KEY`) |
-| `agentgrid runs` | the append-only run log of state-changing actions |
+| `agentgrid runs` | append-only log of grid, broadcast, kill, send, inject and sandbox-run |
 | `agentgrid --help` · `agentgrid --version` | help and version |
 
 **MCP server** (`agentgrid-mcp`, stdio, 15 tools): `grid_create`, `grid_status`, `grid_broadcast`, `grid_kill`,
@@ -44,7 +44,7 @@ Limits to know before you call them:
   command line, quote the agent with its flags: `agentgrid 2x3 "claude --model opus"`.
 - `pane_add` takes `right` or `down`.
 - `pane_send`, `pane_read` and `pane_inject` take a pane id (`%42`), a `ref` from `grid_status`, an index in the current
-  window, or an exact label. If no pane or several panes match, they return an error and send nothing.
+  window, or an exact label. A label in your own window wins over the same label elsewhere. If no pane or several match, they return an error and send nothing.
 - `broadcast`, `kill`, `save`, `name` and a pane index act on the window the command runs in, not on the window the person
   is looking at. `NxM`, `setup`, `restore` and `launch` open in the window on screen, and stop when another pane there already
   runs something (`NxM` without an agent goes on: it adds panes and labels every pane "Agent N"). Open an empty window first: `tmux new-window`.
@@ -74,7 +74,7 @@ bash test.sh        # shell checks of the bash script; CI runs them too
 Desktop app (separate workspace, native node-pty):
 
 ```bash
-pnpm --dir app install   # builds node-pty via its own postinstall
+pnpm --dir app install   # its postinstall copies node-pty's prebuilt files
 pnpm --dir app test      # vitest unit tests
 pnpm --dir app dev       # run the app locally (electron-vite)
 pnpm --dir app run pack  # build the packaged app first: some e2e specs open release/mac-arm64/AgentGrid.app
@@ -120,11 +120,11 @@ app/                  # Electron desktop app — SEPARATE pnpm workspace
   src/renderer/       #   React UI (xterm.js terminals, GridView, DashboardView, …)
   src/preload/        #   contextBridge IPC bridge
   src/shared/         #   types + pricing shared main↔renderer
-  packages/shared/    #   IPCChannels contract (src/types.ts) — IPC source of truth
-  harnesses/          #   app-bundled harness YAMLs
+  packages/shared/    #   IPCChannels types that no code imports; use IPC in src/shared/types.ts
+  harnesses/          #   sample YAMLs that only a unit test reads
   tests/unit/         #   vitest unit tests
-  tests/e2e/          #   Playwright end-to-end tests against the packaged app
-harnesses/            # CLI-bundled harness definitions (YAML: roles, grid, skills, eval)
+  tests/e2e/          #   Playwright end-to-end tests, a few against the packaged app
+harnesses/            # sample harness definitions (YAML: grid, roles); no command reads them
 presets/              # built-in grid presets (JSON)
 examples/             # runnable example scripts (dev-sprint.sh, earning-fleet.sh)
 eval/                 # run.sh: smoke.sh + surfaces.py (L1) and golden.sh (L2, private tmux, pass^3)
@@ -141,7 +141,7 @@ brain/                # the company-brain knowledge graph (MOC + ORG_CONTEXT/MEM
 
 ## The harness (`.claude/`)
 
-- **Rules** (`.claude/rules/`): `core.md` loads in every chat. The others load only for the files named in their `paths:`.
+- **Rules** (`.claude/rules/`): `core.md` loads in every chat. The others, except `steps/`, load only for the files named in their `paths:`.
 - **Skills** (`.claude/skills/`): for work on this repository. The product's own three are in `skills/`.
 - **Hooks** (`.claude/hooks/`, wired in `.claude/settings.json`): session context, an audit log, and two guards that
   refuse dangerous commands and access to secrets.
@@ -160,8 +160,8 @@ brain/                # the company-brain knowledge graph (MOC + ORG_CONTEXT/MEM
 
 - **Spotify-queue rule:** a follow-up bug discovered while editing a surface goes back to the worker that owns that surface (CLI command files vs app main/renderer modules), not a cold broadcast.
 - **Test before signal:** `pnpm build`, `pnpm test` and `pnpm eval` must pass before a change is "done". The app has its own gate (`pnpm --dir app test`). CI does not run it, so run it yourself after any change in `app/`.
-- **What the tests miss:** `pnpm test` runs the TypeScript copies, and some bash commands against a stand-in for tmux. Only `pnpm eval` uses a real tmux. It runs the bash grid, status, name, save, broadcast and kill there, but not `restore`, `add` or `launch`: if you change one, add a task to `eval/golden.sh`. The golden tasks use `sh` in place of a real agent, so a pass does not show that a prompt or skill helps a model.
-- **One source of truth:** IPC channels are defined once in `app/packages/shared/src/types.ts` (`IPCChannels`) — never redeclare them. The CLI's agent list lives in two places that must match: `src/lib/constants.ts`, and `KNOWN_AGENTS` plus the install functions in the bash script `agentgrid`. A test compares the install commands, but not `KNOWN_AGENTS`.
+- **What the tests miss:** `pnpm test` runs the TypeScript copies, and some bash commands against a stand-in for tmux. Only `pnpm eval` runs a CLI grid in a real tmux. It runs the bash grid, status, name, save, broadcast and kill there, but not `restore`, `add` or `launch`: if you change one, add a task to `eval/golden.sh`. The golden tasks use `sh` in place of a real agent, so a pass does not show that a prompt or skill helps a model.
+- **One source of truth:** IPC channels belong in `IPC` in `app/src/shared/types.ts`, which main and preload use. No code imports `IPCChannels`. The CLI's agent list lives in two places that must match: `src/lib/constants.ts`, and `KNOWN_AGENTS` plus the install functions in the bash script `agentgrid`. A test compares the install commands, but not `KNOWN_AGENTS`.
 - **Cross-repo hygiene (public repo):** no `/Users/...` paths, no internal project names, no personal data in committed docs.
 
 ## Commit grammar
