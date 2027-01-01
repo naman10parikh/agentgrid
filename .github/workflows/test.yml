@@ -43,3 +43,6 @@ jobs:
 
       - name: Eval (smoke, surfaces, golden tasks)
         run: pnpm eval
+
+      - name: Tests of the guards in .claude/hooks
+        run: node --test .claude/hooks/check-guards.mjs

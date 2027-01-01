@@ -26,7 +26,7 @@ Check it with `claude plugin validate .` before you change any of those files.
 ## Working here
 
 - You operate inside the person's tmux. Never test a command that changes panes in your own pane (a grid, `launch`,
-  `add`, `swap`, `equalize`, `broadcast`, `restore`, `kill`): it acts on the window the person is watching. Use `pnpm eval`, which runs every grid on a private tmux server.
+  `add`, `swap`, `equalize`, `broadcast`, `restore`, `kill`): it acts on your own window, or on the one the person is watching. Use `pnpm eval`, which runs every grid on a private tmux server.
 - Push a branch and open a pull request to `main`, as `CONTRIBUTING.md` says. CI runs on the pull request.
 - Act, then test as a user: `pnpm build && pnpm test && pnpm eval`, then the command you changed. If it changes
   panes, test it by adding a task to `eval/golden.sh`, which runs on a private tmux server, and run
